@@ -91,7 +91,7 @@ a { color: #6f63d9; }
 }
 .tabs button:hover { background: var(--ice); }
 .tabs button.on { background: linear-gradient(135deg, var(--lav), var(--pink)); color: var(--ink); font-weight: 700; }
-.dot { position: absolute; top: 4px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ff8fae; color: #fff; font-size: 11px; font-style: normal; line-height: 18px; text-align: center; font-weight: 700; }
+.dot { position: static; flex: none; margin-left: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ff8fae; color: #fff; font-size: 11px; font-style: normal; line-height: 18px; text-align: center; font-weight: 700; }
 .me-btn { width: 40px; height: 40px; border-radius: 50%; border: 2px solid #fff; padding: 0; overflow: hidden; background: var(--lav); box-shadow: 0 2px 8px rgba(90,100,170,.2); flex: none; }
 .banner { margin: 12px 0 0; padding: 10px 16px; border-radius: 14px; background: var(--butter); font-size: 14px; }
 .banner.demo { background: var(--mint); }
@@ -365,6 +365,7 @@ main { margin-top: 18px; }
   .tabs { order: 3; width: 100%; justify-content: space-between; }
   .tabs button { flex-direction: column; gap: 0; padding: 4px 8px; font-size: 12px; }
   .tabs button span { font-size: 11px; }
+  .dot { position: absolute; top: 0; left: calc(50% + 6px); margin: 0; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; }
   .me-btn { margin-left: auto; }
   .garden { height: 360px; }
   .chat-wrap { grid-template-columns: 1fr; height: calc(100dvh - 240px); min-height: 400px; }
