@@ -38,6 +38,10 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 a { color: #6f63d9; }
+/* 복사방지 */
+.no-copy body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.no-copy input, .no-copy textarea, .no-copy select { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.no-copy img, .no-copy svg { -webkit-user-drag: none; }
 #snow { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
 
 /* ---------- Landing ---------- */

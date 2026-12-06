@@ -16,6 +16,8 @@
   </footer>
   <script type="module">
     import { privacyHTML } from './privacy.js';
+    import { enableCopyProtection } from './protect.js';
+    enableCopyProtection();
     document.getElementById('policy').innerHTML = privacyHTML();
   </script>
 </body>

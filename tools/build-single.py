@@ -9,7 +9,7 @@ def strip_module(src):
     src = re.sub(r"^import [^;]+;\s*$", '', src, flags=re.M)   # 모듈 import 제거
     return re.sub(r"^export ", '', src, flags=re.M)             # export 키워드 제거
 
-js = '\n'.join(strip_module(read(n)) for n in ['config.js', 'privacy.js', 'api.js', 'app.js'])
+js = '\n'.join(strip_module(read(n)) for n in ['config.js', 'privacy.js', 'protect.js', 'api.js', 'app.js'])
 vendor = read('vendor/supabase-2.120.0.js')
 for name, code in [('app', js), ('vendor', vendor)]:
     assert '</script' not in code.lower(), name + ' 에 </script 가 있어 인라인할 수 없음'

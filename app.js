@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { privacyHTML } from './privacy.js';
 import { createSupabaseApi, createDemoApi } from './api.js';
+import { enableCopyProtection } from './protect.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
@@ -823,6 +824,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 
 async function init() {
   snow();
+  let lastWarn = 0;
+  enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', '🔒'); } });
   const demo = new URLSearchParams(location.search).has('demo');
   try { api = demo ? createDemoApi() : await createSupabaseApi(); }
   catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(e.message), '⚠️'); return; }
