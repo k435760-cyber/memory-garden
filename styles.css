@@ -340,6 +340,9 @@ main { margin-top: 18px; }
 .pp-list { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
 .pp-list li { display: flex; gap: 8px; align-items: flex-start; }
 .pp-list li::before { content: ''; flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--lav-deep); opacity: .7; }
+.pp-inline { border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.pp-inline summary { cursor: pointer; padding: 10px 14px; font-size: 14px; color: #6f63d9; text-decoration: underline; text-underline-offset: 3px; }
+.pp-inline > div { max-height: 40vh; overflow-y: auto; padding: 0 14px 12px; border-top: 1px dashed var(--line); }
 .pp-copy { text-align: center; color: var(--ink-faint); font-size: 13px; margin: 14px 0 0; }
 .privacy-page { position: relative; z-index: 1; width: min(860px, calc(100% - 24px)); margin: 24px auto; padding: 28px 26px; }
 

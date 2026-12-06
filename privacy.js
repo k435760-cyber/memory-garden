@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 
-const S = CONFIG.SERVICE_NAME;
+const SVC = CONFIG.SERVICE_NAME;
 const ICON = {
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
   child: '<circle cx="12" cy="6" r="3"/><path d="M12 9v7M8 12h8M9 21l3-5 3 5"/>',
@@ -26,9 +26,9 @@ function section(i, ic, title, body) {
 export function privacyHTML() {
   return `
   <header class="pp-head">
-    <h2>${S} 개인정보 처리방침</h2>
+    <h2>${SVC} 개인정보 처리방침</h2>
     <p class="pp-meta">시행일: ${CONFIG.POLICY_EFFECTIVE_DATE} · 버전 ${CONFIG.VERSION}</p>
-    <p>${S}은(는) 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 보호하고 관련 고충을 처리하기 위해 이 방침을 공개합니다.</p>
+    <p>${SVC}은(는) 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 보호하고 관련 고충을 처리하기 위해 이 방침을 공개합니다.</p>
   </header>
 
   ${section(1, 'list', '처리 목적, 항목, 보유기간', `
@@ -105,5 +105,5 @@ export function privacyHTML() {
   ${section(11, 'bell', '방침의 변경', `
     <p>이 방침이 바뀌면 시행 7일 전부터 서비스 화면에 알립니다. 이용자의 권리에 중대한 변경은 30일 전에 알립니다.</p>`)}
 
-  <p class="pp-copy">© 2026 ${S}</p>`;
+  <p class="pp-copy">© 2026 ${SVC}</p>`;
 }

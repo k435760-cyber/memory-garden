@@ -210,7 +210,8 @@ function onboarding() {
           <input class="input" id="gContact" maxlength="80" placeholder="법정대리인 연락처 (전화번호 또는 이메일)">
           <label class="check"><input type="checkbox" id="gAgree">법정대리인이 개인정보 수집·이용에 동의했습니다. 운영자가 동의 여부를 확인한 뒤 가입이 완료되며, 5일 안에 확인되지 않으면 입력한 정보는 파기됩니다.</label>
         </div>
-        <label class="check"><input type="checkbox" id="jAgree" required><span><button type="button" class="link-btn underline" id="jPolicy" style="padding:0">개인정보 처리방침</button>을 읽었고 개인정보 수집·이용에 동의합니다.</span></label>
+        <details class="pp-inline"><summary>개인정보 처리방침 보기</summary><div>${privacyHTML()}</div></details>
+        <label class="check"><input type="checkbox" id="jAgree" required><span>개인정보 처리방침을 읽었고 개인정보 수집·이용에 동의합니다.</span></label>
         <p class="err" id="jErr"></p>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button type="button" class="btn ghost" id="jCancel">나중에 할게요</button>
@@ -219,10 +220,6 @@ function onboarding() {
       </form>`, { locked: true });
     const form = $('#joinForm', body);
     form.addEventListener('change', () => { $('#guardian', body).hidden = form.age.value !== 'under'; });
-    $('#jPolicy', body).addEventListener('click', () => {
-      const w = window.open('privacy.html', '_blank', 'noopener');
-      if (!w) location.href = 'privacy.html';
-    });
     $('#jCancel', body).addEventListener('click', async () => { await api.signOut(); location.reload(); });
     form.addEventListener('submit', async e => {
       e.preventDefault();
