@@ -1,0 +1,109 @@
+import { CONFIG } from './config.js';
+
+const S = CONFIG.SERVICE_NAME;
+const ICON = {
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  child: '<circle cx="12" cy="6" r="3"/><path d="M12 9v7M8 12h8M9 21l3-5 3 5"/>',
+  share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-4M8.2 13l7.6 4"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+  user: '<circle cx="10" cy="8" r="4"/><path d="M3 21c0-4 3-6 7-6 1.6 0 3 .3 4 .9M15 19l2 2 4-4"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  cookie: '<path d="M20 12a8 8 0 1 1-8-8 3 3 0 0 0 4 4 3 3 0 0 0 4 4z"/><circle cx="9" cy="10" r="1"/><circle cx="14" cy="15" r="1"/><circle cx="8.5" cy="15" r="1"/>',
+  badge: '<rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M8 17c1-2 2.4-3 4-3s3 1 4 3"/>',
+  scale: '<path d="M12 4v16M6 20h12M5 8h14M5 8l-3 6h6zM19 8l-3 6h6z"/>',
+  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>',
+};
+const TINT = ['sky', 'pink', 'mint', 'lav', 'butter', 'peach'];
+
+function icon(name, i) {
+  return `<span class="pp-icon tint-${TINT[i % TINT.length]}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICON[name]}</svg></span>`;
+}
+function section(i, ic, title, body) {
+  return `<section class="pp-sec">${icon(ic, i)}<div class="pp-body"><h3>${i}. ${title}</h3>${body}</div></section>`;
+}
+
+export function privacyHTML() {
+  return `
+  <header class="pp-head">
+    <h2>${S} 개인정보 처리방침</h2>
+    <p class="pp-meta">시행일: ${CONFIG.POLICY_EFFECTIVE_DATE} · 버전 ${CONFIG.VERSION}</p>
+    <p>${S}은(는) 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 보호하고 관련 고충을 처리하기 위해 이 방침을 공개합니다.</p>
+  </header>
+
+  ${section(1, 'list', '처리 목적, 항목, 보유기간', `
+    <div class="pp-table-wrap"><table class="pp-table">
+      <thead><tr><th>구분</th><th>항목</th><th>목적</th><th>보유기간</th></tr></thead>
+      <tbody>
+        <tr><td>Google 로그인</td><td>이메일, 이름, 프로필 사진, 계정 식별자</td><td>회원 식별, 로그인</td><td>회원 탈퇴 시까지</td></tr>
+        <tr><td>편지·선물</td><td>편지 내용, 꽃·무지개·하트 전송 내역, 보낸 사람, 받는 사람, 일시</td><td>편지 및 선물 전달</td><td>삭제 또는 탈퇴 시까지</td></tr>
+        <tr><td>메시지</td><td>대화 내용, 대화 상대, 일시</td><td>이용자 간 대화</td><td>삭제 또는 탈퇴 시까지</td></tr>
+        <tr><td>아동 가입</td><td>법정대리인의 성명, 연락처, 동의 여부와 일시</td><td>법정대리인 동의 확인</td><td>아동 회원 탈퇴 시까지</td></tr>
+        <tr><td>자동 생성 정보</td><td>IP 주소, 접속 일시, 브라우저 정보, 로그인 세션 정보</td><td>보안, 부정이용 방지, 오류 확인</td><td>3개월</td></tr>
+      </tbody>
+    </table></div>
+    <p>서비스를 종료하는 경우에는 위 기간이 남아 있어도 종료일부터 30일 이내에 파기합니다. 법령에 보존 의무가 있으면 해당 기간 동안 보관합니다.</p>`)}
+
+  ${section(2, 'child', '만 14세 미만 아동의 개인정보', `
+    <p>만 14세 미만 아동은 법정대리인의 동의를 받아야 가입할 수 있습니다. 서비스는 아동에게 법정대리인의 성명과 연락처만 요청하며, 법정대리인의 동의 여부를 확인한 뒤 가입을 완료합니다. 동의가 확인되지 않으면 수집한 정보를 5일 이내에 파기합니다.</p>
+    <p>법정대리인은 아동의 개인정보에 대해 열람, 정정, 삭제, 처리정지, 동의 철회를 요청할 수 있습니다.</p>`)}
+
+  ${section(3, 'share', '제3자 제공', `
+    <p>서비스는 이용자의 개인정보를 제3자에게 제공하지 않습니다. 다만 이용자의 별도 동의가 있거나 법령에 근거가 있는 경우는 예외입니다. 편지와 메시지, 이름, 프로필 사진은 이용자의 전송 행위에 따라 상대방에게 표시됩니다.</p>`)}
+
+  ${section(4, 'globe', '처리 위탁 및 국외 이전', `
+    <p>서비스 제공(계약 이행)에 필요한 처리 위탁 및 보관을 위해 아래와 같이 개인정보를 이전합니다.</p>
+    <div class="pp-table-wrap"><table class="pp-table pp-kv">
+      <thead><tr><th>항목</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">이전받는 자</th><td>Supabase, Inc. (privacy@supabase.io)</td></tr>
+        <tr><th scope="row">이전 국가</th><td>${CONFIG.TRANSFER_COUNTRY}</td></tr>
+        <tr><th scope="row">이전 항목</th><td>제1항의 개인정보</td></tr>
+        <tr><th scope="row">시기 및 방법</th><td>서비스 이용 시 암호화 통신(HTTPS)으로 전송</td></tr>
+        <tr><th scope="row">업무</th><td>데이터베이스 저장, 인증, 실시간 메시지 처리</td></tr>
+        <tr><th scope="row">보유기간</th><td>제1항의 보유기간 또는 위탁계약 종료 시까지</td></tr>
+        <tr><th scope="row">거부 방법과 영향</th><td>가입하지 않거나 탈퇴하여 거부할 수 있으며, 이 경우 서비스를 이용할 수 없습니다</td></tr>
+      </tbody>
+    </table></div>
+    <p>Google 로그인 과정의 계정 인증에는 Google의 개인정보처리방침이 적용됩니다.</p>`)}
+
+  ${section(5, 'trash', '파기 절차와 방법', `
+    <p>보유기간이 끝나거나 처리 목적을 달성한 개인정보는 지체 없이 파기합니다. 전자 파일은 복구하기 어려운 방법으로 삭제하고, 출력물은 분쇄합니다.</p>`)}
+
+  ${section(6, 'user', '이용자의 권리와 행사 방법', `
+    <p>이용자는 언제든지 개인정보의 열람, 정정, 삭제, 처리정지, 동의 철회, 회원 탈퇴를 요청할 수 있습니다. <a href="mailto:${CONFIG.CONTACT_EMAIL}">${CONFIG.CONTACT_EMAIL}</a> 로 요청하면 본인 확인 후 10일 이내에 조치하고 결과를 알립니다. 대리인을 통해서도 요청할 수 있습니다.</p>`)}
+
+  ${section(7, 'shield', '안전성 확보 조치', `
+    <ul class="pp-list">
+      <li>전송 구간 암호화(HTTPS)</li>
+      <li>데이터베이스 행 단위 접근 제어(RLS)로 권한 있는 이용자만 편지와 메시지 조회</li>
+      <li>관리자 권한의 최소화와 관리 계정 보호</li>
+      <li>접속 기록 보관과 점검</li>
+    </ul>`)}
+
+  ${section(8, 'cookie', '쿠키와 브라우저 저장소', `
+    <p>서비스는 로그인 상태 유지를 위해 브라우저 저장소(로컬 스토리지 등)를 사용합니다. 브라우저 설정에서 삭제하거나 차단할 수 있으며, 이 경우 로그인이 유지되지 않을 수 있습니다.</p>`)}
+
+  ${section(9, 'badge', '개인정보 보호책임자', `
+    <div class="pp-table-wrap"><table class="pp-table pp-kv"><tbody>
+      <tr><th scope="row">성명</th><td>${CONFIG.OPERATOR_NAME}</td></tr>
+      <tr><th scope="row">직책</th><td>운영자</td></tr>
+      <tr><th scope="row">이메일</th><td><a href="mailto:${CONFIG.CONTACT_EMAIL}">${CONFIG.CONTACT_EMAIL}</a></td></tr>
+    </tbody></table></div>`)}
+
+  ${section(10, 'scale', '권익침해 구제', `
+    <div class="pp-table-wrap"><table class="pp-table">
+      <thead><tr><th>기관</th><th>전화</th><th>누리집</th></tr></thead>
+      <tbody>
+        <tr><td>개인정보분쟁조정위원회</td><td>1833-6972</td><td><a href="https://www.kopico.go.kr" target="_blank" rel="noopener">www.kopico.go.kr</a></td></tr>
+        <tr><td>개인정보침해신고센터</td><td>118</td><td><a href="https://privacy.kisa.or.kr" target="_blank" rel="noopener">privacy.kisa.or.kr</a></td></tr>
+        <tr><td>대검찰청</td><td>1301</td><td><a href="https://www.spo.go.kr" target="_blank" rel="noopener">www.spo.go.kr</a></td></tr>
+        <tr><td>경찰청</td><td>182</td><td><a href="https://ecrm.police.go.kr" target="_blank" rel="noopener">ecrm.police.go.kr</a></td></tr>
+      </tbody>
+    </table></div>`)}
+
+  ${section(11, 'bell', '방침의 변경', `
+    <p>이 방침이 바뀌면 시행 7일 전부터 서비스 화면에 알립니다. 이용자의 권리에 중대한 변경은 30일 전에 알립니다.</p>`)}
+
+  <p class="pp-copy">© 2026 ${S}</p>`;
+}

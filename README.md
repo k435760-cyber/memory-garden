@@ -1,1 +1,72 @@
-# memory-garden
+# Memory Garden · 겨울 편지 정원
+
+2026년의 끝, 고마운 사람에게 **편지·꽃·무지개·하트**를 보내고, 카톡처럼 **1:1 메시지**를 주고받는 웹사이트입니다.
+받은 마음은 나만의 파스텔 정원에 꽃과 무지개, 하트로 피어납니다.
+
+- 미리보기(로그인 없이, 저장 안 됨): `index.html?demo=1`
+- 빌드 과정 없는 정적 사이트입니다 (HTML · CSS · JS 모듈).
+
+## 기능
+
+| 영역 | 내용 |
+| --- | --- |
+| 로그인 | Google 로그인 (Supabase Auth, PKCE) · 첫 로그인 때 이름 설정, 만 14세 미만은 법정대리인 정보·동의 |
+| 정원 | 받은 꽃(튤립·코스모스·데이지·장미·수국), 무지개, 하트, 편지가 정원에 놓임. 눌러서 열기 |
+| 편지함 | 받은/보낸 편지, 종류별 보기, NEW·읽음 표시, 답장·하트로 답하기, 내 편지함에서 지우기 |
+| 보내기 | 받는 사람, 종류, 편지지(눈꽃·벚꽃·민트·라벤더·겨울밤)/꽃 종류, 실시간 미리보기, 날아가는 편지 효과 |
+| 메시지 | 대화 목록, 안 읽은 수, 말풍선, 날짜 구분선, 읽음 `1`, 입력 중 표시, 보낸 메시지 삭제 |
+| 친구들 | 접속 중 표시(Presence), 한 번에 꽃·무지개·하트 보내기, 눈뭉치 던지기(실시간 콕 찌르기) |
+| 하단 | © 2026, 밑줄 친 `version 1.0.0` 버튼(눌러서 릴리스 노트와 눈송이 효과), 개인정보 처리방침(모달, `privacy.html`) |
+
+## 파일
+
+| 파일 | 역할 |
+| --- | --- |
+| `index.html`, `styles.css`, `app.js` | 화면과 동작 |
+| `api.js` | Supabase 연결과 `?demo=1` 미리보기용 메모리 데이터 |
+| `privacy.js`, `privacy.html` | 개인정보 처리방침 (모달과 단독 페이지가 같은 내용 사용) |
+| `config.js` | Supabase 주소·공개 키, 서비스명, 방침의 시행일·보호책임자 |
+| `vendor/supabase-2.120.0.js` | supabase-js UMD 번들 (CDN 의존 없음, MIT) |
+| `supabase/migrations/…_memory_garden.sql` | DB 스키마 (이미 적용됨) |
+
+## 데이터베이스 (Supabase, 서울 리전에 적용 완료)
+
+같은 프로젝트를 쓰는 다른 서비스와 섞이지 않도록 모든 객체에 `mg_` 접두어를 붙였습니다.
+
+- `mg_profiles`: 이름·사진·소개 (로그인한 이용자끼리 조회). `status` 는 이용자가 직접 바꿀 수 없음
+- `mg_letters`: 편지·꽃·무지개·하트. 보낸 사람과 받는 사람만 조회. 수정·삭제는 RPC로만
+- `mg_messages`: 1:1 메시지. 두 사람만 조회, 보낸 사람만 삭제
+- `mg_guardian_consents`: 법정대리인 정보. 본인만 조회
+- RPC: `mg_join`, `mg_conversations`, `mg_mark_messages_read`, `mg_mark_letter_read`, `mg_hide_letter`, `mg_leave`
+- Realtime: 위 세 테이블 변경 구독 + 비공개 채널 `mg-garden`(접속자, 눈뭉치), `mg-dm:<id>_<id>`(입력 중)
+- pg_cron `mg-guardian-pending-purge`: 동의 확인이 5일 넘게 안 된 아동 가입 정보 파기
+
+### 아동 가입 승인 (운영자)
+
+만 14세 미만 가입자는 `guardian_pending` 상태로 시작해 보내기가 막혀 있습니다. 법정대리인에게 동의를 확인한 뒤 Supabase SQL 에디터에서 실행하세요.
+
+```sql
+-- 대기 목록
+select p.id, p.display_name, g.guardian_name, g.guardian_contact, g.requested_at
+from mg_guardian_consents g join mg_profiles p on p.id = g.user_id
+where g.verified_at is null;
+
+-- 승인
+select mg_verify_guardian('<user id>');
+```
+
+## 배포 전 할 일
+
+1. **정적 호스팅**: 이 폴더를 그대로 GitHub Pages, Netlify, Vercel, Cloudflare Pages 등에 올립니다.
+2. **Supabase 리디렉션 URL**: Supabase 대시보드 → Authentication → URL Configuration → Redirect URLs 에 배포 주소를 추가합니다 (예: `https://example.com/` 과 `https://example.com/index.html`).
+   Google 로그인은 이 프로젝트에 이미 켜져 있어 Google Cloud 쪽은 바꿀 필요가 없습니다.
+3. **`config.js`**: `OPERATOR_NAME`(개인정보 보호책임자 성명)과 `POLICY_EFFECTIVE_DATE`(시행일)를 채웁니다.
+4. 로컬에서 보기: `python3 -m http.server 8000` 후 `http://localhost:8000` (로그인하려면 이 주소도 Redirect URLs 에 추가).
+
+## 알아둘 점
+
+- **회원 탈퇴**는 이 서비스의 프로필·편지·메시지를 모두 지웁니다. 같은 Supabase 프로젝트를 다른 서비스와 함께 쓰므로 Google 계정 자체(auth.users)는 지우지 않습니다.
+- 나이는 이용자 본인이 선택합니다. 법정대리인 동의는 운영자가 직접 확인해야 가입이 완료됩니다.
+- 친구 목록은 이 서비스에 가입한 모든 이용자입니다 (작은 모임용).
+
+© 2026 Memory Garden

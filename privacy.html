@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>개인정보 처리방침 · Memory Garden</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>❄️</text></svg>">
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <article class="card privacy-page" id="policy"></article>
+  <footer class="site-footer">
+    <div class="footer-links"><a class="link-btn underline" href="./">Memory Garden으로 돌아가기</a></div>
+    <p class="copyright">© 2026 Memory Garden. All rights reserved.</p>
+  </footer>
+  <script type="module">
+    import { privacyHTML } from './privacy.js';
+    document.getElementById('policy').innerHTML = privacyHTML();
+  </script>
+</body>
+</html>
