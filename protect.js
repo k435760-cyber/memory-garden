@@ -24,6 +24,6 @@ export function enableCopyProtection(onBlocked) {
   }, { capture: true });
   // 인쇄 시 내용 숨김
   const style = document.createElement('style');
-  style.textContent = '@media print { body > * { display: none !important; } body::after { content: "인쇄할 수 없는 페이지예요 ❄"; display: block; padding: 40px; font-size: 20px; } }';
+  style.textContent = '@media print { body > * { display: none !important; } body::after { content: "인쇄할 수 없는 페이지예요"; display: block; padding: 40px; font-size: 20px; } }';
   document.head.appendChild(style);
 }

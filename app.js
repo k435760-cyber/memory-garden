@@ -2,20 +2,21 @@ import { CONFIG } from './config.js';
 import { privacyHTML } from './privacy.js';
 import { createSupabaseApi, createDemoApi } from './api.js';
 import { enableCopyProtection } from './protect.js';
+import { ic, particle } from './icons.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
-  letter: { emoji: '💌', name: '편지', tint: 'lav' },
-  flower: { emoji: '🌷', name: '꽃', tint: 'pink' },
-  rainbow: { emoji: '🌈', name: '무지개', tint: 'sky' },
-  heart: { emoji: '💗', name: '하트', tint: 'peach' },
+  letter: { icon: 'mail', color: '#8a7bd8', name: '편지', tint: 'lav' },
+  flower: { icon: 'flower', color: '#e77fa6', name: '꽃', tint: 'pink' },
+  rainbow: { icon: 'rainbow', color: '#6f9be8', name: '무지개', tint: 'sky' },
+  heart: { icon: 'heart', color: '#f0739a', name: '하트', tint: 'peach' },
 };
 const FLOWERS = {
-  tulip: { name: '튤립', color: '#f7a8c4', center: '#ffe08a', emoji: '🌷' },
-  cosmos: { name: '코스모스', color: '#d8b9ff', center: '#ffd86b', emoji: '🌸' },
-  daisy: { name: '데이지', color: '#ffffff', center: '#ffcf5c', emoji: '🌼' },
-  rose: { name: '장미', color: '#ffadb8', center: '#f17d93', emoji: '🌹' },
-  hydrangea: { name: '수국', color: '#a9c9ff', center: '#d6c3ff', emoji: '💠' },
+  tulip: { name: '튤립', color: '#f7a8c4', center: '#ffe08a', ink: '#e77fa6' },
+  cosmos: { name: '코스모스', color: '#d8b9ff', center: '#ffd86b', ink: '#a98be8' },
+  daisy: { name: '데이지', color: '#ffffff', center: '#ffcf5c', ink: '#d9a93a' },
+  rose: { name: '장미', color: '#ffadb8', center: '#f17d93', ink: '#e8687f' },
+  hydrangea: { name: '수국', color: '#a9c9ff', center: '#d6c3ff', ink: '#6f9be8' },
 };
 const PAPERS = { snow: '눈꽃', blossom: '벚꽃', mint: '민트', lavender: '라벤더', night: '겨울밤' };
 const AV_COLORS = ['#b9a6f5', '#f5a3c2', '#8fc9f2', '#7fd3ad', '#f4c27a', '#f2a28a'];
@@ -40,7 +41,9 @@ function ago(d) {
 function convTime(d) { return sameDay(d, Date.now()) ? clock(d) : new Date(d).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }); }
 const josa = (w, pair) => { const c = String(w).charCodeAt(String(w).length - 1); const has = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; const [a, b] = pair.split('/'); return w + (has ? a : b); };
 const giftLabel = l => l.kind === 'flower' ? (FLOWERS[l.style]?.name || '꽃') : GIFTS[l.kind].name;
-const giftEmoji = l => l.kind === 'flower' ? (FLOWERS[l.style]?.emoji || '🌷') : GIFTS[l.kind].emoji;
+const giftColor = l => l.kind === 'flower' ? (FLOWERS[l.style]?.ink || GIFTS.flower.color) : GIFTS[l.kind].color;
+const giftIcon = (l, size = 18) => ic(GIFTS[l.kind].icon, size, giftColor(l));
+const giftFx = l => ({ letter: ['snow', 'sparkle'], flower: ['petal', 'lilac', 'sparkle'], rainbow: ['dot', 'lilac', 'sparkle'], heart: ['heart', 'sparkle'] })[l.kind];
 
 /* ================= 상태 ================= */
 let api;
@@ -63,14 +66,14 @@ function avatar(p, cls = '') {
 }
 
 /* ================= 이펙트 ================= */
-function burst(emoji, x = innerWidth / 2, y = innerHeight / 2, n = 14, spread = 160) {
+function burst(kinds, x = innerWidth / 2, y = innerHeight / 2, n = 14, spread = 160) {
   const fx = $('#fx');
-  const list = Array.isArray(emoji) ? emoji : [emoji];
+  const list = Array.isArray(kinds) ? kinds : [kinds];
   for (let i = 0; i < n; i++) {
     const s = document.createElement('span');
-    s.textContent = list[i % list.length];
+    s.innerHTML = particle(list[i % list.length]);
     s.style.left = x + 'px'; s.style.top = y + 'px';
-    s.style.fontSize = 16 + Math.random() * 18 + 'px';
+    s.style.scale = (.8 + Math.random() * .9).toFixed(2);
     fx.appendChild(s);
     const a = Math.random() * Math.PI * 2, r = spread * (.4 + Math.random() * .8);
     s.animate([
@@ -80,10 +83,10 @@ function burst(emoji, x = innerWidth / 2, y = innerHeight / 2, n = 14, spread = 
     ], { duration: 1300 + Math.random() * 500, easing: 'cubic-bezier(.2,.8,.3,1)' }).onfinish = () => s.remove();
   }
 }
-function flyEnvelope(fromEl, emoji) {
+function flyEnvelope(fromEl, iconHTML) {
   const r = fromEl?.getBoundingClientRect() || { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
   const s = document.createElement('span');
-  s.textContent = emoji; s.style.fontSize = '44px';
+  s.innerHTML = iconHTML;
   s.style.left = r.left + r.width / 2 + 'px'; s.style.top = r.top + r.height / 2 + 'px';
   $('#fx').appendChild(s);
   s.animate([
@@ -92,10 +95,11 @@ function flyEnvelope(fromEl, emoji) {
     { transform: 'translate(420px,-620px) scale(.4) rotate(20deg)', opacity: 0 },
   ], { duration: 1200, easing: 'cubic-bezier(.4,0,.2,1)' }).onfinish = () => s.remove();
 }
-function toast(html, emoji = '❄️', onClick) {
+function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  t.innerHTML = `<span class="e">${esc(emoji)}</span><div>${html}</div>`;
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
+  t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
   const dismiss = () => { t.classList.add('out'); setTimeout(() => t.remove(), 300); };
@@ -163,7 +167,7 @@ modal.addEventListener('click', e => { if (e.target === modal && !modal.dataset.
 let snowMade = 0;
 function openVersion(e) {
   const b = e?.currentTarget?.getBoundingClientRect();
-  if (b) burst(['❄️', '✨', '🌸', '💗'], b.left + b.width / 2, b.top, 16, 120);
+  if (b) burst(['snow', 'sparkle', 'petal', 'heart'], b.left + b.width / 2, b.top, 16, 120);
   const body = openModal(`
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
@@ -171,18 +175,18 @@ function openVersion(e) {
       <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 첫 번째 겨울</p>
     </div>
     <ul class="ver-list">
-      <li><span class="c tint-lav">💌</span>디지털 편지함: 받은 편지·보낸 편지, 읽음 표시</li>
-      <li><span class="c tint-pink">🌷</span>꽃·무지개·하트 선물과 나만의 파스텔 정원</li>
-      <li><span class="c tint-butter">💬</span>실시간 1:1 메시지, 읽음 1 표시, 입력 중 표시</li>
-      <li><span class="c tint-mint">⛄</span>접속 중인 친구 표시, 눈뭉치 콕 찌르기</li>
-      <li><span class="c tint-sky">🔐</span>Google 로그인, 행 단위 접근 제어(RLS)</li>
+      <li><span class="c tint-lav">${ic('mail', 16)}</span>디지털 편지함: 받은 편지·보낸 편지, 읽음 표시</li>
+      <li><span class="c tint-pink">${ic('flower', 16)}</span>꽃·무지개·하트 선물과 나만의 파스텔 정원</li>
+      <li><span class="c tint-butter">${ic('chat', 16)}</span>실시간 1:1 메시지, 읽음 1 표시, 입력 중 표시</li>
+      <li><span class="c tint-mint">${ic('users', 16)}</span>접속 중인 친구 표시, 눈뭉치 콕 찌르기</li>
+      <li><span class="c tint-sky">${ic('lock', 16)}</span>Google 로그인, 행 단위 접근 제어(RLS)</li>
     </ul>
     <p class="ver-count" id="verCount">가운데 배지를 눌러 눈송이를 만들어 보세요</p>`);
   $('#verBadge', body).addEventListener('click', ev => {
     snowMade++;
     const r = ev.currentTarget.getBoundingClientRect();
-    burst(['❄️', '❅', '❆', '✨'], r.left + r.width / 2, r.top + r.height / 2, 12, 140);
-    $('#verCount', body).textContent = `지금까지 눈송이 ${snowMade * 12}개를 만들었어요 ❄`;
+    burst(['snow', 'snow', 'sparkle', 'dot'], r.left + r.width / 2, r.top + r.height / 2, 12, 140);
+    $('#verCount', body).textContent = `지금까지 눈송이 ${snowMade * 12}개를 만들었어요`;
   });
 }
 function openPrivacy() { openModal(privacyHTML(), { wide: true }); }
@@ -195,7 +199,7 @@ function onboarding() {
   return new Promise(resolve => {
     const meta = S.me.user_metadata || {};
     const body = openModal(`
-      <h2>정원에 오신 걸 환영해요 ❄</h2>
+      <h2>정원에 오신 걸 환영해요</h2>
       <p style="margin:0 0 14px;color:var(--ink-soft);font-size:14px">친구들에게 보일 이름을 정해 주세요.</p>
       <form class="form-grid" id="joinForm">
         <div class="field"><label for="jName">이름</label><input id="jName" class="input" maxlength="30" required value="${esc(meta.full_name || meta.name || '')}"></div>
@@ -308,10 +312,6 @@ function renderGarden() {
   const rainbows = got.filter(l => l.kind === 'rainbow').slice(0, 3);
   const letters = got.filter(l => l.kind === 'letter').slice(0, 12);
   let items = '';
-  for (let i = 0; i < 14; i++) {
-    const k = Object.keys(FLOWERS)[i % 5];
-    items += `<span class="g-deco" style="left:${4 + i * 6.8 + rand('d', i) * 4}%;top:${86 + rand('d', i + 50) * 12}%">${flowerSVG(k, 30 + rand('d', i + 9) * 14, 'd' + i)}</span>`;
-  }
   rainbows.forEach((l, i) => {
     const w = 260 - i * 50;
     items += `<div class="g-rainbow" style="left:${12 + i * 22 + rand(l.id, 1) * 10}%;top:${20 + i * 6}%;animation-delay:${i * .3}s">${rainbowSVG(w)}</div>`;
@@ -326,22 +326,21 @@ function renderGarden() {
   });
   letters.forEach((l, i) => {
     const x = 10 + rand(l.id, 1) * 70, y = 68 + rand(l.id, 2) * 6;
-    items += `<button class="g-item" data-letter="${esc(l.id)}" style="left:${x}%;top:${y}%;font-size:26px;animation-delay:${i * .05}s" title="${esc(person(l.sender_id).display_name)}님의 편지">${l.read_at ? '✉️' : '💌'}</button>`;
+    items += `<button class="g-item" data-letter="${esc(l.id)}" style="left:${x}%;top:${y}%;animation-delay:${i * .05}s" title="${esc(person(l.sender_id).display_name)}님의 편지"><span class="g-letter">${ic(l.read_at ? 'mailOpen' : 'mail', 22)}</span></button>`;
   });
-  const recent = got.slice(0, 6).map(l => `<li>${giftEmoji(l)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(l.created_at)}</time></li>`).join('');
+  const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(l.created_at)}</time></li>`).join('');
   el.innerHTML = `
     <div class="garden-wrap">
       <div class="garden">
         <div class="garden-title">${esc(S.profile?.display_name || '나')}의 겨울 정원</div>
         <div class="garden-sub">${got.length ? `받은 마음 ${got.length}개가 피어 있어요` : '아직 조용한 정원이에요. 친구에게 먼저 꽃을 건네 볼까요?'}</div>
-        <div class="snowman" aria-hidden="true">⛄</div>
         ${items}
       </div>
       <div class="stats">
-        ${['letter', 'flower', 'rainbow', 'heart'].map(k => `<div class="card stat"><span class="ic tint-${GIFTS[k].tint}">${GIFTS[k].emoji}</span><div><b>${count(k)}</b><span>받은 ${GIFTS[k].name}</span></div></div>`).join('')}
+        ${['letter', 'flower', 'rainbow', 'heart'].map(k => `<div class="card stat"><span class="ic tint-${GIFTS[k].tint}">${ic(GIFTS[k].icon, 22, GIFTS[k].color)}</span><div><b>${count(k)}</b><span>받은 ${GIFTS[k].name}</span></div></div>`).join('')}
         <div class="card recent"><h3>최근 받은 마음 <small style="color:var(--ink-faint);font-weight:400">· 보낸 마음 ${sent.length}개</small></h3>
           ${recent ? `<ul>${recent}</ul>` : '<p class="empty" style="padding:10px">아직 없어요</p>'}
-          <button class="btn sm" data-go="write" style="margin-top:10px;width:100%">✍️ 마음 보내기</button>
+          <button class="btn sm" data-go="write" style="margin-top:10px;width:100%">${ic('pen', 16)} 마음 보내기</button>
         </div>
       </div>
     </div>`;
@@ -358,20 +357,20 @@ function renderMailbox() {
     <div class="section-title"><h2>디지털 편지함</h2><p>${inbox ? '나에게 도착한 마음' : '내가 보낸 마음'}</p></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <div class="seg"><button data-mode="in" class="${inbox ? 'on' : ''}">받은 편지</button><button data-mode="out" class="${inbox ? '' : 'on'}">보낸 편지</button></div>
-      <div class="seg">${[['all', '전체'], ...Object.entries(GIFTS).map(([k, g]) => [k, g.emoji + ' ' + g.name])].map(([k, n]) => `<button data-kind="${k}" class="${S.mailKind === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <div class="seg">${[['all', '전체'], ...Object.entries(GIFTS).map(([k, g]) => [k, ic(g.icon, 15, g.color) + ' ' + g.name])].map(([k, n]) => `<button data-kind="${k}" class="${S.mailKind === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     </div>
     ${list.length ? `<div class="mail-grid">${list.map(l => {
       const other = person(inbox ? l.sender_id : l.recipient_id);
       const paper = l.kind === 'letter' ? l.style : ({ flower: 'blossom', rainbow: 'snow', heart: 'lavender' })[l.kind];
       return `<button class="envelope paper-${esc(PAPERS[paper] ? paper : 'snow')}" data-letter="${esc(l.id)}">
         ${inbox && !l.read_at ? '<span class="new">NEW</span>' : ''}
-        <span class="stamp">${giftEmoji(l)}</span>
-        <span class="seal">❄</span>
+        <span class="stamp">${giftIcon(l, 22)}</span>
+        <span class="seal">${ic('snowflake', 16)}</span>
         <span class="who">${inbox ? 'From.' : 'To.'} ${esc(other.display_name)}</span>
         <span class="when">${ago(l.created_at)} · ${esc(giftLabel(l))}</span>
-        ${!inbox ? `<span class="readmark">${l.read_at ? '읽음 ✓' : '안 읽음'}</span>` : ''}
+        ${!inbox ? `<span class="readmark">${l.read_at ? ic('check', 13) + ' 읽음' : '안 읽음'}</span>` : ''}
       </button>`;
-    }).join('')}</div>` : `<div class="empty card"><b>📭</b>${inbox ? '아직 도착한 편지가 없어요' : '아직 보낸 편지가 없어요'}<br><button class="btn sm" style="margin-top:12px" data-go="write">첫 편지 쓰기</button></div>`}`;
+    }).join('')}</div>` : `<div class="empty card"><b>${ic('inbox', 40)}</b>${inbox ? '아직 도착한 편지가 없어요' : '아직 보낸 편지가 없어요'}<br><button class="btn sm" style="margin-top:12px" data-go="write">첫 편지 쓰기</button></div>`}`;
   $$('[data-mode]', el).forEach(b => b.addEventListener('click', () => { S.mailMode = b.dataset.mode; renderMailbox(); }));
   $$('[data-kind]', el).forEach(b => b.addEventListener('click', () => { S.mailKind = b.dataset.kind; renderMailbox(); }));
   $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
@@ -397,13 +396,13 @@ async function openLetter(id) {
   const body = openModal(`${letterHTML(l)}
     <div class="letter-actions">
       <button class="btn ghost sm" data-act="hide">내 편지함에서 지우기</button>
-      <button class="btn ghost sm" data-act="chat">💬 메시지</button>
-      ${inbox ? `<button class="btn ghost sm" data-act="heart">💗 하트로 답하기</button><button class="btn sm" data-act="reply">✍️ 답장 쓰기</button>` : ''}
+      <button class="btn ghost sm" data-act="chat">${ic('chat', 15)} 메시지</button>
+      ${inbox ? `<button class="btn ghost sm" data-act="heart">${ic('heart', 15, GIFTS.heart.color)} 하트로 답하기</button><button class="btn sm" data-act="reply">${ic('pen', 15)} 답장 쓰기</button>` : ''}
     </div>`);
   if (inbox && !l.read_at) {
     l.read_at = new Date().toISOString();
     const r = $('.letter-open', body).getBoundingClientRect();
-    burst(l.kind === 'letter' ? ['❄️', '✨'] : [giftEmoji(l), '✨'], r.left + r.width / 2, r.top + 80, 14);
+    burst(giftFx(l), r.left + r.width / 2, r.top + 80, 14);
     api.markLetterRead(id).catch(() => {});
     renderBadges(); if (S.tab !== 'garden') render();
   }
@@ -411,11 +410,11 @@ async function openLetter(id) {
     const a = b.dataset.act;
     if (a === 'reply') { closeModal(); S.write = { ...S.write, to: other, kind: 'letter' }; setTab('write'); }
     if (a === 'chat') { closeModal(); openChat(other); }
-    if (a === 'heart') { await quickGift(other, 'heart', b, '고마워요 💗'); b.disabled = true; }
+    if (a === 'heart') { await quickGift(other, 'heart', b, '고마워요'); b.disabled = true; }
     if (a === 'hide') {
       if (!confirm('내 편지함에서 지울까요? 상대방의 편지함에는 남아 있어요.')) return;
-      try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('편지를 지웠어요', '🧺'); }
-      catch (e) { toast('지우지 못했어요: ' + esc(e.message), '⚠️'); }
+      try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('편지를 지웠어요', 'trash'); }
+      catch (e) { toast('지우지 못했어요: ' + esc(e.message), 'alert'); }
     }
   }));
 }
@@ -426,7 +425,7 @@ function renderWrite() {
   const w = S.write;
   const people = others();
   const styles = w.kind === 'letter' ? Object.entries(PAPERS).map(([k, n]) => `<button type="button" class="chip paper-${k} ${w.style === k ? 'on' : ''}" data-style="${k}"><i></i>${n}</button>`).join('')
-    : w.kind === 'flower' ? Object.entries(FLOWERS).map(([k, f]) => `<button type="button" class="chip ${w.style === k ? 'on' : ''}" data-style="${k}">${f.emoji} ${f.name}</button>`).join('') : '';
+    : w.kind === 'flower' ? Object.entries(FLOWERS).map(([k, f]) => `<button type="button" class="chip ${w.style === k ? 'on' : ''}" data-style="${k}">${ic('flower', 15, f.ink)} ${f.name}</button>`).join('') : '';
   el.innerHTML = `
     <div class="section-title"><h2>마음 보내기</h2><p>한 해 동안 고마웠던 사람에게</p></div>
     <div class="write-wrap">
@@ -437,7 +436,7 @@ function renderWrite() {
           : '<p class="empty" style="padding:10px">아직 정원에 다른 친구가 없어요. 사이트 주소를 친구에게 알려 주세요!</p>'}
         </div>
         <div class="field"><span class="label">무엇을 보낼까요?</span>
-          <div class="kinds">${Object.entries(GIFTS).map(([k, g]) => `<button type="button" class="kind ${w.kind === k ? 'on' : ''}" data-kind="${k}"><b>${g.emoji}</b>${g.name}</button>`).join('')}</div>
+          <div class="kinds">${Object.entries(GIFTS).map(([k, g]) => `<button type="button" class="kind ${w.kind === k ? 'on' : ''}" data-kind="${k}"><b>${ic(g.icon, 28, g.color)}</b>${g.name}</button>`).join('')}</div>
         </div>
         ${styles ? `<div class="field"><span class="label">${w.kind === 'letter' ? '편지지' : '꽃 종류'}</span><div class="chips">${styles}</div></div>` : ''}
         <div class="field"><label for="wBody">${w.kind === 'letter' ? '편지 내용' : '한 줄 메모 (선택)'}</label>
@@ -445,7 +444,7 @@ function renderWrite() {
           <div class="count" id="wCount"></div>
         </div>
         <p class="err" id="wErr">${isActive() ? '' : '법정대리인 동의가 확인되면 보낼 수 있어요.'}</p>
-        <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${GIFTS[w.kind].emoji} ${GIFTS[w.kind].name} 보내기</button>
+        <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${ic('send', 16)} ${GIFTS[w.kind].name} 보내기</button>
       </form>
       <div class="card preview"><div class="label">미리보기</div><div id="wPreview"></div></div>
     </div>`;
@@ -476,24 +475,24 @@ function renderWrite() {
     try {
       const row = await api.sendLetter({ to: w.to, kind: w.kind, style: w.style, body: w.body.trim() });
       S.letters.unshift(row);
-      flyEnvelope(btn, w.kind === 'letter' ? '💌' : giftEmoji(row));
-      toast(`<b>${esc(person(w.to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 보냈어요`, giftEmoji(row));
+      flyEnvelope(btn, giftIcon(row, 40));
+      toast(`<b>${esc(person(w.to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 보냈어요`, giftIcon(row, 20));
       S.write = { to: w.to, kind: w.kind, style: w.style, body: '' };
       setTimeout(renderWrite, 400); renderBadges();
     } catch (ex) { err.textContent = '보내지 못했어요: ' + (ex.message || ex); btn.disabled = false; }
   });
 }
 async function quickGift(to, kind, fromEl, body = null) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', '⏳');
+  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
   const style = kind === 'flower' ? Object.keys(FLOWERS)[Math.floor(Math.random() * 5)] : 'snow';
   try {
     const row = await api.sendLetter({ to, kind, style, body });
     S.letters.unshift(row);
     const r = fromEl?.getBoundingClientRect();
-    if (r) burst([giftEmoji(row), '✨'], r.left + r.width / 2, r.top + r.height / 2, 10, 90);
-    toast(`<b>${esc(person(to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 건넸어요`, giftEmoji(row));
+    if (r) burst(giftFx(row), r.left + r.width / 2, r.top + r.height / 2, 10, 90);
+    toast(`<b>${esc(person(to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 건넸어요`, giftIcon(row, 20));
     if (S.tab === 'garden') renderGarden();
-  } catch (e) { toast('보내지 못했어요: ' + esc(e.message), '⚠️'); }
+  } catch (e) { toast('보내지 못했어요: ' + esc(e.message), 'alert'); }
 }
 
 /* ================= 메시지 (카톡 스타일) ================= */
@@ -516,15 +515,15 @@ function renderChat() {
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
             <div><b>${esc(p.display_name)}</b><small id="roomStatus">${S.online.has(p.id) ? '지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div>
-            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기">🌷</button><button class="mini butter" data-gift="heart" title="하트 보내기">💗</button><button class="mini" data-gift="letter" title="편지 쓰기">💌</button></div>
+            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
           <button class="jump" id="jump" hidden>↓ 새 메시지</button>
           <form class="composer" id="composer">
-            <button type="button" class="quick" id="snowball" title="눈뭉치 던지기">❄️</button>
+            <button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>
             <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${isActive() ? '메시지를 입력하세요' : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${isActive() ? '' : 'disabled'}></textarea>
             <button class="send" id="sendBtn" disabled>전송</button>
-          </form>` : '<div class="room-empty"><div><div style="font-size:54px">💬</div>대화를 골라 주세요</div></div>'}
+          </form>` : `<div class="room-empty"><div><div class="big-ic">${ic('chat', 44)}</div>대화를 골라 주세요</div></div>`}
       </section>
     </div>`;
   $$('[data-partner]', el).forEach(b => b.addEventListener('click', () => openChat(b.dataset.partner)));
@@ -560,7 +559,7 @@ function renderChat() {
       upsertConv(row); drawMsgs();
     } catch (ex) {
       tmp.failed = true; tmp.pending = false; drawMsgs();
-      toast('메시지를 보내지 못했어요: ' + esc(ex.message), '⚠️');
+      toast('메시지를 보내지 못했어요: ' + esc(ex.message), 'alert');
     }
   });
   box.addEventListener('scroll', () => { if (nearBottom(box)) $('#jump', el).hidden = true; });
@@ -589,11 +588,11 @@ function drawMsgs(forceBottom = false) {
     prev = m;
   });
   if (S.chat.typing) html += `<div class="row typing">${avatar(p)}<div class="col"><div class="bubble-line"><div class="bubble"><i></i><i></i><i></i></div></div></div></div>`;
-  if (!S.chat.msgs.length && !S.chat.typing) html = `<div class="room-empty"><div><div style="font-size:44px">❄️</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
+  if (!S.chat.msgs.length && !S.chat.typing) html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
   box.innerHTML = html;
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
     if (!confirm('이 메시지를 삭제할까요? 상대방 화면에서도 사라져요.')) return;
-    try { await api.deleteMessage(b.dataset.del); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', '⚠️'); }
+    try { await api.deleteMessage(b.dataset.del); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', 'alert'); }
   }));
   if (stick) box.scrollTop = box.scrollHeight;
   else if ($('#jump')) $('#jump').hidden = false;
@@ -612,7 +611,7 @@ async function openChat(partner) {
   try {
     S.chat.msgs = await api.messagesWith(partner);
     if (S.chat.partner === partner) { drawMsgs(true); markRoomRead(); }
-  } catch (e) { toast('대화를 불러오지 못했어요', '⚠️'); }
+  } catch (e) { toast('대화를 불러오지 못했어요', 'alert'); }
 }
 function closeRoom() { S.chat.room?.close(); S.chat.room = null; S.chat.partner = null; S.chat.msgs = []; S.chat.typing = false; }
 async function markRoomRead() {
@@ -654,12 +653,12 @@ function pickFriend() {
   $$('[data-pick]', body).forEach(b => b.addEventListener('click', () => { closeModal(); openChat(b.dataset.pick); }));
 }
 function poke(to, el) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', '⏳');
-  if (!S.online.has(to)) return toast(`${esc(person(to).display_name)}님은 지금 정원에 없어요. 꽃이나 편지를 남겨 보세요`, '🌙');
-  S.live?.poke(to, '❄️');
+  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
+  if (!S.online.has(to)) return toast(`${esc(person(to).display_name)}님은 지금 정원에 없어요. 꽃이나 편지를 남겨 보세요`, 'moon');
+  S.live?.poke(to, 'snow');
   const r = el.getBoundingClientRect();
-  burst(['❄️', '⛄', '✨'], r.left + r.width / 2, r.top, 10, 100);
-  toast(`<b>${esc(person(to).display_name)}</b>님에게 눈뭉치를 던졌어요!`, '❄️');
+  burst(['snow', 'snow', 'sparkle'], r.left + r.width / 2, r.top, 10, 100);
+  toast(`<b>${esc(person(to).display_name)}</b>님에게 눈뭉치를 던졌어요!`, 'snowflake');
 }
 
 /* ================= 친구들 ================= */
@@ -673,21 +672,21 @@ function renderFriends() {
     <input class="input search" id="fq" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}">
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b><small>${S.online.has(p.id) ? '🟢 지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b><small>${S.online.has(p.id) ? '<i class="on-dot"></i>지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div></div>
         <p class="bio">${esc(p.bio || '')}</p>
         <div class="friend-actions">
-          <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">💌 편지</button>
-          <button class="mini butter" data-a="chat" data-id="${esc(p.id)}">💬 대화</button>
-          <button class="mini pink" data-a="flower" data-id="${esc(p.id)}" title="꽃 보내기">🌷</button>
-          <button class="mini" data-a="rainbow" data-id="${esc(p.id)}" title="무지개 보내기">🌈</button>
-          <button class="mini pink" data-a="heart" data-id="${esc(p.id)}" title="하트 보내기">💗</button>
-          <button class="mini mint" data-a="poke" data-id="${esc(p.id)}" title="눈뭉치 던지기">❄️</button>
+          <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">${ic('mail', 15, GIFTS.letter.color)} 편지</button>
+          <button class="mini butter" data-a="chat" data-id="${esc(p.id)}">${ic('chat', 15)} 대화</button>
+          <button class="mini pink" data-a="flower" data-id="${esc(p.id)}" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button>
+          <button class="mini" data-a="rainbow" data-id="${esc(p.id)}" title="무지개 보내기" aria-label="무지개 보내기">${ic('rainbow', 16, GIFTS.rainbow.color)}</button>
+          <button class="mini pink" data-a="heart" data-id="${esc(p.id)}" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button>
+          <button class="mini mint" data-a="poke" data-id="${esc(p.id)}" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 16, '#4fae86')}</button>
         </div>
-      </div>`).join('')}</div>` : `<div class="empty card"><b>⛄</b>${q ? '찾는 친구가 없어요' : '아직 다른 친구가 없어요. 주소를 공유해 친구를 초대해 보세요!'}
-        <br><button class="btn sm" style="margin-top:12px" id="shareBtn">🔗 초대 링크 복사</button></div>`}`;
+      </div>`).join('')}</div>` : `<div class="empty card"><b>${ic('users', 40)}</b>${q ? '찾는 친구가 없어요' : '아직 다른 친구가 없어요. 주소를 공유해 친구를 초대해 보세요!'}
+        <br><button class="btn sm" style="margin-top:12px" id="shareBtn">${ic('link', 15)} 초대 링크 복사</button></div>`}`;
   const fq = $('#fq', el);
   fq.addEventListener('input', () => { S.friendQuery = fq.value; const pos = fq.selectionStart; renderFriends(); const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); });
-  $('#shareBtn', el)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('주소를 복사했어요', '🔗'); } catch { prompt('주소를 복사해 주세요', location.origin + location.pathname); } });
+  $('#shareBtn', el)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('주소를 복사했어요', 'link'); } catch { prompt('주소를 복사해 주세요', location.origin + location.pathname); } });
   $$('[data-a]', el).forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.id, a = b.dataset.a;
     if (a === 'letter') { S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); }
@@ -715,14 +714,14 @@ function openMe() {
     e.preventDefault();
     try {
       S.profile = await api.updateProfile({ display_name: $('#mName', body).value.trim(), bio: $('#mBio', body).value.trim() || null });
-      S.people.set(S.profile.id, S.profile); renderMe(); render(); closeModal(); toast('저장했어요', '✨');
+      S.people.set(S.profile.id, S.profile); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
   $('#mOut', body).addEventListener('click', async () => { await api.signOut(); location.href = location.pathname; });
   $('#mLeave', body).addEventListener('click', async () => {
     const ok = prompt('탈퇴하면 이 서비스의 프로필, 주고받은 편지·선물, 메시지가 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
     if (ok !== '탈퇴') return;
-    try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요 ❄'); location.href = location.pathname; }
+    try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
     catch (ex) { $('#mErr', body).textContent = '탈퇴하지 못했어요: ' + ex.message; }
   });
 }
@@ -737,8 +736,8 @@ async function goLive() {
       if (!S.people.has(l.sender_id)) refreshPeople();
       const who = esc(person(l.sender_id).display_name);
       chime();
-      toast(`<b>${who}</b>님이 ${esc(josa(giftLabel(l), '을/를'))} 보냈어요`, giftEmoji(l), () => openLetter(l.id));
-      burst([giftEmoji(l), '✨', '❄️'], innerWidth - 120, 110, 12, 110);
+      toast(`<b>${who}</b>님이 ${esc(josa(giftLabel(l), '을/를'))} 보냈어요`, giftIcon(l, 20), () => openLetter(l.id));
+      burst(giftFx(l), innerWidth - 120, 110, 12, 110);
       if (S.tab === 'garden' || S.tab === 'mailbox') render(); else renderBadges();
     },
     letterUpdate(l) { const x = S.letters.find(y => y.id === l.id); if (x) { x.read_at = l.read_at; if (S.tab === 'mailbox') renderMailbox(); } },
@@ -757,7 +756,7 @@ async function goLive() {
       if (!mine) {
         if (!S.people.has(m.sender_id)) refreshPeople();
         if (roomVisible) markRoomRead();
-        else { chime(); toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${esc(m.body.slice(0, 60))}`, '💬', () => openChat(m.sender_id)); }
+        else { chime(); toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${esc(m.body.slice(0, 60))}`, 'chat', () => openChat(m.sender_id)); }
       }
       if (S.tab === 'chat') renderChatListOnly(); else renderBadges();
     },
@@ -775,7 +774,7 @@ async function goLive() {
     presence(set) {
       const before = S.online; S.online = set;
       const joined = [...set].filter(id => !before.has(id) && id !== S.me.id && before.size);
-      joined.slice(0, 2).forEach(id => S.people.has(id) && toast(`<b>${esc(person(id).display_name)}</b>님이 정원에 들어왔어요`, '⛄'));
+      joined.slice(0, 2).forEach(id => S.people.has(id) && toast(`<b>${esc(person(id).display_name)}</b>님이 정원에 들어왔어요`, 'users'));
       if (S.tab === 'friends') renderFriends();
       if (S.tab === 'chat' && $('#roomStatus') && S.chat.partner) {
         const p = person(S.chat.partner);
@@ -784,8 +783,8 @@ async function goLive() {
     },
     poke(pl) {
       chime();
-      burst(['❄️', '⛄', '❅', '❆'], innerWidth / 2, innerHeight / 3, 24, 220);
-      toast(`<b>${esc(person(pl.from).display_name)}</b>님이 눈뭉치를 던졌어요! 받아칠까요?`, '❄️', () => openChat(pl.from));
+      burst(['snow', 'snow', 'dot', 'sparkle'], innerWidth / 2, innerHeight / 3, 24, 220);
+      toast(`<b>${esc(person(pl.from).display_name)}</b>님이 눈뭉치를 던졌어요! 받아칠까요?`, 'snowflake', () => openChat(pl.from));
     },
   });
 }
@@ -814,10 +813,10 @@ async function start() {
     api.touch();
     setInterval(() => api.touch(), 5 * 60 * 1000);
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at).length;
-    if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, '💌', () => setTab('mailbox')), 600);
+    if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
     console.error(e);
-    toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(e.message || e) + '</small>', '⚠️');
+    toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(e.message || e) + '</small>', 'alert');
   }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.started) markRoomRead(); });
@@ -825,10 +824,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 async function init() {
   snow();
   let lastWarn = 0;
-  enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', '🔒'); } });
+  enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', 'lock'); } });
   const demo = new URLSearchParams(location.search).has('demo');
   try { api = demo ? createDemoApi() : await createSupabaseApi(); }
-  catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(e.message), '⚠️'); return; }
+  catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(e.message), 'alert'); return; }
   S.me = await api.session();
   api.onAuth(u => {
     if (u && !S.started) { S.me = u; start(); }
@@ -841,7 +840,7 @@ async function init() {
     gb.addEventListener('click', async () => {
       gb.disabled = true;
       const { error } = (await api.signIn()) || {};
-      if (error) { gb.disabled = false; toast('로그인하지 못했어요: ' + esc(error.message), '⚠️'); }
+      if (error) { gb.disabled = false; toast('로그인하지 못했어요: ' + esc(error.message), 'alert'); }
     });
   }
 }

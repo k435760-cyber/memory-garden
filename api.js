@@ -98,27 +98,27 @@ export function createDemoApi() {
   const me = { id: 'me', email: 'demo@example.com', user_metadata: { full_name: '나', avatar_url: '' } };
   const people = [
     { id: 'me', display_name: '눈사람 하나', bio: '겨울이 제일 좋아요', status: 'active' },
-    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중 🍊', status: 'active' },
+    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active' },
     { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active' },
     { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active' },
     { id: 'u4', display_name: '지우', bio: '', status: 'active' },
   ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), ...p }));
   let letters = [
-    { id: 'l1', sender_id: 'u1', recipient_id: 'me', kind: 'letter', style: 'blossom', body: '올 한 해 정말 고마웠어!\n힘들 때마다 옆에 있어줘서 든든했어. 내년에도 같이 웃자 ☃️', created_at: t(40), read_at: null },
+    { id: 'l1', sender_id: 'u1', recipient_id: 'me', kind: 'letter', style: 'blossom', body: '올 한 해 정말 고마웠어!\n힘들 때마다 옆에 있어줘서 든든했어. 내년에도 같이 웃자', created_at: t(40), read_at: null },
     { id: 'l2', sender_id: 'u3', recipient_id: 'me', kind: 'flower', style: 'tulip', body: '네 생각나서 튤립 한 송이', created_at: t(300), read_at: t(200) },
     { id: 'l3', sender_id: 'u2', recipient_id: 'me', kind: 'rainbow', style: 'snow', body: '시험 끝난 기념 무지개!', created_at: t(900), read_at: t(800) },
     { id: 'l4', sender_id: 'u4', recipient_id: 'me', kind: 'heart', style: 'snow', body: null, created_at: t(1500), read_at: t(1400) },
     { id: 'l5', sender_id: 'u1', recipient_id: 'me', kind: 'flower', style: 'cosmos', body: null, created_at: t(2000), read_at: t(1900) },
     { id: 'l6', sender_id: 'u2', recipient_id: 'me', kind: 'flower', style: 'daisy', body: null, created_at: t(2600), read_at: t(2500) },
     { id: 'l7', sender_id: 'me', recipient_id: 'u2', kind: 'letter', style: 'night', body: '2026년도 수고 많았어. 내년엔 같이 눈썰매 타러 가자!', created_at: t(100), read_at: null },
-    { id: 'l8', sender_id: 'u3', recipient_id: 'me', kind: 'heart', style: 'snow', body: '💗', created_at: t(3000), read_at: t(2900) },
+    { id: 'l8', sender_id: 'u3', recipient_id: 'me', kind: 'heart', style: 'snow', body: '늘 고마워', created_at: t(3000), read_at: t(2900) },
     { id: 'l9', sender_id: 'u4', recipient_id: 'me', kind: 'flower', style: 'rose', body: null, created_at: t(3500), read_at: t(3400) },
   ];
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
     { id: 'm2', sender_id: 'u1', recipient_id: 'me', body: '연말에 다 같이 모이자!', created_at: t(37), read_at: null },
     { id: 'm3', sender_id: 'me', recipient_id: 'u2', body: '눈 온다!! 밖에 봐봐', created_at: t(1500), read_at: t(1490) },
-    { id: 'm4', sender_id: 'u2', recipient_id: 'me', body: '헐 진짜네 ❄️', created_at: t(1489), read_at: t(1480) },
+    { id: 'm4', sender_id: 'u2', recipient_id: 'me', body: '헐 진짜네', created_at: t(1489), read_at: t(1480) },
     { id: 'm5', sender_id: 'me', recipient_id: 'u2', body: '사진 찍어서 보내줄게', created_at: t(1488), read_at: null },
   ];
   let h = {};
@@ -140,7 +140,7 @@ export function createDemoApi() {
     async sendLetter(l) {
       const r = { id: 'l' + id++, sender_id: 'me', recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style, created_at: new Date().toISOString(), read_at: null };
       letters.unshift(r);
-      setTimeout(() => { const n = { id: 'l' + id++, sender_id: l.to, recipient_id: 'me', kind: 'heart', style: 'snow', body: '고마워! 💗', created_at: new Date().toISOString(), read_at: null }; letters.unshift(n); h.letter?.(n); }, 3500);
+      setTimeout(() => { const n = { id: 'l' + id++, sender_id: l.to, recipient_id: 'me', kind: 'heart', style: 'snow', body: '고마워!', created_at: new Date().toISOString(), read_at: null }; letters.unshift(n); h.letter?.(n); }, 3500);
       return wait(r);
     },
     async markLetterRead(i) { const l = letters.find(x => x.id === i); if (l) l.read_at ||= new Date().toISOString(); },
@@ -164,7 +164,7 @@ export function createDemoApi() {
       setTimeout(() => { m.read_at = new Date().toISOString(); h.messageUpdate?.(m); h._typing?.(to, true); }, 1200);
       setTimeout(() => {
         h._typing?.(to, false);
-        const r = { id: 'm' + id++, sender_id: to, recipient_id: 'me', body: ['좋아 ☃️', 'ㅋㅋㅋ 알겠어', '나도 그렇게 생각해!', '눈 오는 날 또 보자 ❄️'][id % 4], created_at: new Date().toISOString(), read_at: null };
+        const r = { id: 'm' + id++, sender_id: to, recipient_id: 'me', body: ['좋아', 'ㅋㅋㅋ 알겠어', '나도 그렇게 생각해!', '눈 오는 날 또 보자'][id % 4], created_at: new Date().toISOString(), read_at: null };
         msgs.push(r); h.message?.(r);
       }, 3000);
       return m;
@@ -175,7 +175,7 @@ export function createDemoApi() {
     async live(handlers) {
       h = handlers;
       setTimeout(() => h.presence?.(new Set(['me', 'u1', 'u3'])), 300);
-      return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to, emoji: '❄️' }), 1500); }, stop() {} };
+      return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to }), 1500); }, stop() {} };
     },
     room(partner, onTyping) {
       const prev = h._typing;
