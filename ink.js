@@ -30,7 +30,7 @@ const inkValid = d => d && Array.isArray(d.s) && d.s.length > 0;
 export const inkEmpty = d => !inkValid(d);
 
 /** 손글씨 패드. el 안에 도구막대와 캔버스를 만들고, 바뀔 때마다 onChange(data) */
-export function createInkPad(el, initial, onChange) {
+export function createInkPad(el, initial, onChange, confirmClear = async () => true) {
   let data = inkValid(initial) ? JSON.parse(JSON.stringify(initial)) : { v: 1, w: INK_W, h: INK_H, s: [] };
   let color = INK_COLORS[0], width = 4, cur = null, full = false;
   el.innerHTML = `
@@ -72,7 +72,7 @@ export function createInkPad(el, initial, onChange) {
   el.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => { color = b.dataset.c; el.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b)); }));
   el.querySelectorAll('[data-w]').forEach(b => b.addEventListener('click', () => { width = +b.dataset.w; el.querySelectorAll('[data-w]').forEach(x => x.classList.toggle('on', x === b)); }));
   el.querySelector('[data-ink="undo"]').addEventListener('click', () => { data.s.pop(); el.querySelector('.ink-full').hidden = true; changed(); });
-  el.querySelector('[data-ink="clear"]').addEventListener('click', () => { if (!data.s.length || confirm('손글씨를 모두 지울까요?')) { data.s = []; changed(); } });
+  el.querySelector('[data-ink="clear"]').addEventListener('click', async () => { if (!data.s.length || await confirmClear()) { data.s = []; changed(); } });
   redraw();
   return { data: () => (data.s.length ? data : null) };
 }

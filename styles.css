@@ -459,6 +459,23 @@ button.book-card:hover { transform: translateY(-3px); }
 .check input { margin-top: 5px; }
 .err { color: #d6456e; font-size: 13px; min-height: 18px; margin: 0; }
 
+/* 확인 팝업 (브라우저 기본 확인창 대신) */
+.ask { border: 0; padding: 16px; margin: 0; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: rgba(60, 66, 110, .4); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.ask[open] { display: grid; place-items: center; }
+.ask::backdrop { background: transparent; }
+.ask[open] .ask-in { animation: mpop .28s cubic-bezier(.3,1.4,.5,1); }
+.ask-in { width: min(380px, 100%); max-height: calc(100% - 8px); overflow-y: auto; background: #fdfcff; border-radius: 26px; padding: 24px 22px 18px; box-shadow: 0 20px 60px rgba(60,66,130,.32); text-align: center; display: grid; gap: 10px; }
+.ask-ic { justify-self: center; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--lav); color: #6d63c9; }
+.ask-ic.danger { background: #ffe3ea; color: #d6456e; }
+.ask h3 { margin: 2px 0 0; font-size: 18px; color: var(--ink); line-height: 1.4; word-break: keep-all; }
+.ask-text { font-size: 14px; color: var(--ink-soft); line-height: 1.6; word-break: keep-all; }
+.ask-text p { margin: 0; }
+.ask-text ul { text-align: left; margin: 6px 0; padding: 10px 12px 10px 28px; background: var(--ice); border-radius: 14px; display: grid; gap: 3px; }
+.ask .input { text-align: center; }
+.ask-acts { display: flex; gap: 8px; margin-top: 6px; }
+.ask-acts .btn { flex: 1; justify-content: center; }
+.ask-acts .btn:disabled { opacity: .45; cursor: not-allowed; }
+
 /* 버전 */
 .ver-hero { text-align: center; padding: 10px 0 4px; }
 .ver-badge { display: inline-grid; place-items: center; width: 92px; height: 92px; border-radius: 50%; background: conic-gradient(from 0deg, #cfe2ff, #e6defd, #ffd9e6, #d5f4e6, #fff1bf, #cfe2ff); font-family: var(--hand); font-size: 26px; font-weight: 700; color: #5b5fb3; cursor: pointer; border: 0; animation: spin 18s linear infinite; box-shadow: 0 8px 22px rgba(150,130,220,.3); }

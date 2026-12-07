@@ -273,6 +273,44 @@ modal.addEventListener('cancel', e => { if (modal.dataset.locked) e.preventDefau
 $('.modal-x', modal).addEventListener('click', closeModal);
 modal.addEventListener('click', e => { if (e.target === modal && !modal.dataset.locked) closeModal(); });
 
+/* 확인 팝업: 브라우저 기본 확인창(confirm·alert·prompt) 대신 사이트 안에서 띄운다.
+   ask({ title, text, ok, cancel, danger, icon, input }) → 확인 true / 취소 false (input 이 있으면 입력값, 취소 null) */
+function ask({ title = '', text = '', ok = '확인', cancel = '취소', danger = false, icon = null, input = null, alert = false } = {}) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'ask';
+    const lines = String(text).split('\n');
+    const html = [];
+    let list = [];
+    const flush = () => { if (list.length) { html.push(`<ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`); list = []; } };
+    for (const l of lines) { if (l.startsWith('· ')) list.push(l.slice(2)); else { flush(); if (l.trim()) html.push(`<p>${esc(l)}</p>`); } }
+    flush();
+    const ico = icon || (danger ? 'alert' : alert ? 'check' : 'info');
+    d.innerHTML = `<form method="dialog" class="ask-in">
+        <span class="ask-ic ${danger ? 'danger' : ''}">${ic(ico, 24)}</span>
+        ${title ? `<h3>${esc(title)}</h3>` : ''}
+        <div class="ask-text">${html.join('')}</div>
+        ${input ? `<input class="input" name="v" autocomplete="off" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''}>` : ''}
+        <div class="ask-acts">${alert ? '' : `<button type="button" class="btn ghost" value="no">${esc(cancel)}</button>`}<button class="btn ${danger ? 'danger' : ''}" value="ok" ${input?.match ? 'disabled' : ''}>${esc(ok)}</button></div>
+      </form>`;
+    document.body.appendChild(d);
+    const own = lockedY === null; lockScroll();
+    const field = $('input[name=v]', d), okBtn = $('[value=ok]', d);
+    let result = alert ? true : input ? null : false;
+    if (field && input.match) field.addEventListener('input', () => { okBtn.disabled = field.value.trim() !== input.match; });
+    $('[value=no]', d)?.addEventListener('click', () => d.close());
+    $('form', d).addEventListener('submit', e => {
+      e.preventDefault();
+      if (okBtn.disabled) return;
+      result = field ? field.value : true; d.close();
+    });
+    d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    d.showModal();
+    if (field) { field.focus(); if (input.readonly) field.select(); } else okBtn.focus();
+  });
+}
+
 /* ================= 푸터: 버전 · 개인정보 ================= */
 let snowMade = 0;
 function openVersion(e) {
@@ -288,6 +326,7 @@ function openVersion(e) {
       <li><span class="c tint-lav">${ic('ban', 16)}</span>차단: 대화방 오른쪽 위 버튼이나 신고할 때 함께. 서로 메시지·편지·선물·눈뭉치를 보낼 수 없고 목록에서 숨겨져요. 설정에서 해제</li>
       <li><span class="c tint-butter">${ic('bell', 16)}</span>브라우저 알림: 다른 탭·창을 보고 있어도 새 메시지·편지를 알려 줘요 (설정 → 알림)</li>
       <li><span class="c tint-pink">${ic('mail', 16)}</span>탭 아이콘에 읽지 않은 수 표시</li>
+      <li><span class="c tint-sky">${ic('info', 16)}</span>확인 창을 브라우저 기본 창 대신 정원 안의 팝업으로 (차단, 삭제, 탈퇴 등)</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 눈뭉치 보낸 사람 위조 차단, 실시간 채널은 가입자만, 프로필 사진 주소 제한, 도배 방지</li>
     </ul>
     <details class="ver-old"><summary>version 1.1.0 · 패치 III</summary>
@@ -723,9 +762,11 @@ function renderSettings() {
 }
 async function signOutNow() { await api.signOut(); location.href = location.pathname; }
 async function leaveNow(errEl) {
-  const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 커플 공개, 차단 목록, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
-  if (ok !== '탈퇴') return;
-  try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
+  const ok = await ask({ title: '정말 탈퇴할까요?', danger: true, ok: '탈퇴하기',
+    text: '탈퇴하면 아래 정보가 모두 삭제되고 되돌릴 수 없어요.\n· 프로필과 사진, 멀티프로필\n· 주고받은 편지·선물과 메시지\n· 커플 공개, 차단 목록\n· 정원 꾸미기와 추억앨범\n계속하려면 아래 칸에 "탈퇴"라고 입력해 주세요.',
+    input: { placeholder: '탈퇴', match: '탈퇴' } });
+  if (ok?.trim() !== '탈퇴') return;
+  try { await api.leave(); await ask({ title: '탈퇴가 완료되었어요', text: '그동안 고마웠어요. 따뜻한 겨울 보내세요.', icon: 'heart', alert: true }); location.href = location.pathname; }
   catch (ex) { errEl.textContent = '탈퇴하지 못했어요: ' + ex.message; }
 }
 
@@ -761,18 +802,18 @@ function bindCouple(root) {
     try { await fn(); if (msg) toast(msg, icon); await reloadCouples(); }
     catch (e) { toast(esc(e.message || e), 'alert'); }
   };
-  $('#coupleAsk', root)?.addEventListener('click', () => {
+  $('#coupleAsk', root)?.addEventListener('click', async () => {
     const id = $('#coupleTo', root).value;
     if (!id) return toast('신청할 친구를 골라 주세요', 'alert');
     const n = person(id).display_name;
-    if (!confirm(`${n}님에게 커플 공개를 신청할까요?\n수락하면 정원의 모든 친구에게 두 사람이 커플이라고 보여요.`)) return;
+    if (!(await ask({ title: `${n}님에게 커플 공개를 신청할까요?`, text: '수락하면 정원의 모든 친구에게 두 사람이 커플이라고 보여요.', icon: 'heart', ok: '신청하기' }))) return;
     run(() => api.coupleRequest(id), `<b>${esc(n)}</b>님에게 커플 공개를 신청했어요`);
   });
   $$('[data-cacc]', root).forEach(b => b.addEventListener('click', () => run(() => api.coupleRespond(b.dataset.cacc, true), '커플 공개를 시작했어요').then(() => burst(['heart', 'heart', 'sparkle', 'petal'], innerWidth / 2, innerHeight / 2, 22, 200))));
   $$('[data-cdec]', root).forEach(b => b.addEventListener('click', () => run(() => api.coupleRespond(b.dataset.cdec, false), '신청을 거절했어요', 'check')));
-  $$('[data-cend]', root).forEach(b => b.addEventListener('click', () => {
+  $$('[data-cend]', root).forEach(b => b.addEventListener('click', async () => {
     const c = S.couples.find(x => x.id === b.dataset.cend);
-    if (c?.status === 'accepted' && !confirm('커플 공개를 해제할까요? 친구들에게 더 이상 보이지 않아요.')) return;
+    if (c?.status === 'accepted' && !(await ask({ title: '커플 공개를 해제할까요?', text: '친구들에게 더 이상 보이지 않아요.', icon: 'heart', ok: '해제하기', danger: true }))) return;
     run(() => api.coupleEnd(b.dataset.cend), c?.status === 'accepted' ? '커플 공개를 해제했어요' : '신청을 취소했어요', 'check');
   }));
 }
@@ -1037,14 +1078,14 @@ async function openLetter(id) {
       try { await api.albumRemove(l.id); S.album.delete(l.id); redrawAlbum(); } catch (e) { toast('빼지 못했어요: ' + esc(e.message), 'alert'); }
     }
     if (a === 'cancel') {
-      if (!confirm('예약한 편지를 취소할까요? 편지는 삭제돼요.')) return;
+      if (!(await ask({ title: '예약한 편지를 취소할까요?', text: '편지는 삭제되고 도착하지 않아요.', icon: 'clock', ok: '예약 취소', cancel: '그대로 두기', danger: true }))) return;
       try {
         if (!(await api.cancelLetter(id))) throw new Error('이미 배달된 편지예요');
         S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('예약을 취소했어요', 'trash');
       } catch (e) { toast('취소하지 못했어요: ' + esc(e.message), 'alert'); }
     }
     if (a === 'hide') {
-      if (!confirm('내 편지함에서 지울까요? 상대방의 편지함에는 남아 있어요.')) return;
+      if (!(await ask({ title: '내 편지함에서 지울까요?', text: '상대방의 편지함에는 남아 있어요.', icon: 'trash', ok: '지우기', danger: true }))) return;
       try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); S.album.delete(id); closeModal(); render(); toast('편지를 지웠어요', 'trash'); }
       catch (e) { toast('지우지 못했어요: ' + esc(e.message), 'alert'); }
     }
@@ -1114,7 +1155,7 @@ function renderWrite() {
     if (hand) drawInk($('#wPreview .ink-view canvas', el), w.ink);
   };
   ta?.addEventListener('input', upd);
-  if (hand) createInkPad($('#inkPad', el), w.ink, d => { w.ink = d; upd(); });
+  if (hand) createInkPad($('#inkPad', el), w.ink, d => { w.ink = d; upd(); }, () => ask({ title: '손글씨를 모두 지울까요?', text: '지운 글씨는 되돌릴 수 없어요.', icon: 'trash', ok: '모두 지우기', danger: true }));
   upd();
   $('#toSearch', el)?.addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.rp', el).forEach(b => { b.hidden = q && !b.dataset.name.includes(q); }); });
   $$('[data-to]', el).forEach(b => b.addEventListener('click', () => { w.to = b.dataset.to; $$('.rp', el).forEach(x => x.classList.toggle('on', x === b)); upd(); }));
@@ -1425,7 +1466,7 @@ function drawMsgs(forceBottom = false, anchor = null) {
   if (!S.chat.msgs.length) html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
   box.innerHTML = html;
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('이 메시지를 삭제할까요? 상대방 화면에서도 사라져요.')) return;
+    if (!(await ask({ title: '이 메시지를 삭제할까요?', text: '상대방 화면에서도 사라져요.', icon: 'trash', ok: '삭제', danger: true }))) return;
     const m = S.chat.msgs.find(x => x.id === b.dataset.del);
     try { await api.deleteMessage(b.dataset.del); if (m?.image_path) api.removeChatImage(m.image_path).catch(() => {}); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', 'alert'); }
   }));
@@ -1546,9 +1587,10 @@ function poke(to, el) {
 /* ================= 차단 ================= */
 // 차단하면 서로 메시지·편지·선물·눈뭉치·커플 신청을 보낼 수 없고, 친구 목록과 대화 목록에서 숨겨진다.
 // 상대에게는 차단 사실을 알리지 않는다.
-async function blockUser(id, ask = true) {
+async function blockUser(id, confirmFirst = true) {
   const n = person(id).display_name;
-  if (ask && !confirm(`${n}님을 차단할까요?\n\n· 서로 메시지, 편지, 선물, 눈뭉치를 보낼 수 없어요\n· 친구 목록과 대화 목록에서 숨겨져요\n· 커플 공개 중이거나 신청이 오가고 있었다면 해제돼요\n· 상대에게는 알리지 않아요\n\n설정 > 차단한 친구에서 언제든 해제할 수 있어요.`)) return false;
+  if (confirmFirst && !(await ask({ title: `${n}님을 차단할까요?`, icon: 'ban', ok: '차단하기', danger: true,
+    text: '· 서로 메시지, 편지, 선물, 눈뭉치를 보낼 수 없어요\n· 친구 목록과 대화 목록에서 숨겨져요\n· 커플 공개 중이거나 신청이 오가고 있었다면 해제돼요\n· 상대에게는 알리지 않아요\n설정 → 차단한 친구에서 언제든 해제할 수 있어요.' }))) return false;
   try {
     await api.block(id);
     S.blocked.add(id);
@@ -1560,7 +1602,7 @@ async function blockUser(id, ask = true) {
 }
 async function unblockUser(id) {
   const n = person(id).display_name;
-  if (!confirm(`${n}님 차단을 해제할까요?`)) return;
+  if (!(await ask({ title: `${n}님 차단을 해제할까요?`, text: '다시 서로 메시지와 편지를 주고받을 수 있어요.', icon: 'ban', ok: '해제하기' }))) return;
   try {
     await api.unblock(id);
     S.blocked.delete(id);
@@ -1611,7 +1653,7 @@ function renderFriends() {
         <br><button class="btn sm" style="margin-top:12px" id="shareBtn">${ic('link', 15)} 초대 링크 복사</button></div>`}`;
   const fq = $('#fq', el);
   fq.addEventListener('input', () => { S.friendQuery = fq.value; const pos = fq.selectionStart; renderFriends(); const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); });
-  $('#shareBtn', el)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('주소를 복사했어요', 'link'); } catch { prompt('주소를 복사해 주세요', location.origin + location.pathname); } });
+  $('#shareBtn', el)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('주소를 복사했어요', 'link'); } catch { ask({ title: '주소를 복사해 주세요', text: '아래 주소를 길게 눌러 복사해 친구에게 보내 주세요.', icon: 'link', alert: true, ok: '닫기', input: { value: location.origin + location.pathname, readonly: true } }); } });
   $$('[data-a]', el).forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.id, a = b.dataset.a;
     if (a === 'letter') { S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); }
@@ -1746,7 +1788,7 @@ function openMultiEditor(mp) {
     $('#xNoPhoto', body)?.addEventListener('click', () => { keep(); draft.avatar_url = null; draw(); });
     $('#xBack', body).addEventListener('click', openMe);
     $('#xDel', body)?.addEventListener('click', async () => {
-      if (!confirm('이 멀티프로필을 삭제할까요? 지정한 친구들에게는 다시 기본 프로필이 보여요.')) return;
+      if (!(await ask({ title: '이 멀티프로필을 삭제할까요?', text: '지정한 친구들에게는 다시 기본 프로필이 보여요.', icon: 'layers', ok: '삭제', danger: true }))) return;
       try {
         await api.deleteMulti(draft.id);
         if (myUpload(mp?.avatar_url)) api.removeAvatar(mp.avatar_url).catch(() => {});
