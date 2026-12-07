@@ -94,6 +94,11 @@ a { color: #6f63d9; }
   padding: 8px 10px 8px 18px; background: rgba(255,255,255,.8); backdrop-filter: blur(14px);
   border: 1px solid rgba(255,255,255,.95); border-radius: 999px; box-shadow: var(--shadow);
 }
+/* 위로 스크롤한 내용이 떠 있는 상단바 둘레(위·양옆 틈)로 비치지 않도록, 상단바 뒤에 흐려지는 띠를 깐다 */
+.app::before {
+  content: ''; position: fixed; left: 0; right: 0; top: 0; height: 86px; z-index: 4; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(242, 239, 253, .97) 0, rgba(242, 239, 253, .94) 62px, rgba(242, 239, 253, 0) 100%);
+}
 .brand { font-family: var(--hand); font-size: 24px; font-weight: 700; color: #5b5fb3; text-decoration: none; white-space: nowrap; }
 .brand-flake { display: inline-block; animation: spin 12s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
