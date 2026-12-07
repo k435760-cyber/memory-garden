@@ -1,0 +1,97 @@
+// 실시간 정원: 시간대(낮·밤), 날씨(비·눈), 반딧불. 설정은 이 기기(localStorage)에만 저장된다.
+export const CITIES = {
+  seoul: ['서울', 37.57, 126.98], incheon: ['인천', 37.46, 126.71], suwon: ['수원', 37.26, 127.03],
+  chuncheon: ['춘천', 37.88, 127.73], gangneung: ['강릉', 37.75, 128.88], daejeon: ['대전', 36.35, 127.38],
+  cheongju: ['청주', 36.64, 127.49], jeonju: ['전주', 35.82, 127.15], gwangju: ['광주', 35.16, 126.85],
+  daegu: ['대구', 35.87, 128.6], ulsan: ['울산', 35.54, 129.31], busan: ['부산', 35.18, 129.08], jeju: ['제주', 33.5, 126.53],
+};
+export const WX_NAMES = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' };
+export const PHASE_NAMES = { dawn: '새벽', day: '낮', dusk: '노을', night: '밤' };
+const SET_KEY = 'mg-settings', WX_KEY = 'mg-weather';
+const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true };
+
+export function loadSettings() {
+  try { return { ...SET_DEFAULT, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch { return { ...SET_DEFAULT }; }
+}
+export function saveSettings(s) { try { localStorage.setItem(SET_KEY, JSON.stringify(s)); } catch { /* 저장 불가 환경 */ } }
+
+export function phaseOf(set, d = new Date()) {
+  if (set.time === 'day') return 'day';
+  if (set.time === 'night') return 'night';
+  const h = d.getHours() + d.getMinutes() / 60;
+  return h >= 5 && h < 7 ? 'dawn' : h >= 7 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'dusk' : 'night';
+}
+
+// WMO 날씨 코드 → 정원 날씨
+const wmo = c => (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'snow'
+  : (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95 ? 'rain'
+  : c >= 2 ? 'cloudy' : 'clear';
+
+/** 선택한 지역의 현재 날씨 (Open-Meteo, 위치 정보 없이 도시 좌표만 사용, 15분 캐시) */
+export async function currentWeather(set) {
+  if (set.weather !== 'auto') return set.weather;
+  const city = CITIES[set.city] ? set.city : 'seoul';
+  try {
+    const c = JSON.parse(localStorage.getItem(WX_KEY) || 'null');
+    if (c && c.city === city && Date.now() - c.at < 15 * 60000) return c.wx;
+  } catch { /* 캐시 없음 */ }
+  const [, lat, lon] = CITIES[city];
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=weather_code&timezone=auto`, { signal: ctl.signal, referrerPolicy: 'no-referrer', credentials: 'omit' });
+    clearTimeout(t);
+    const wx = wmo(+(await r.json())?.current?.weather_code || 0);
+    try { localStorage.setItem(WX_KEY, JSON.stringify({ city, at: Date.now(), wx })); } catch { /* 무시 */ }
+    return wx;
+  } catch { return 'clear'; }
+}
+
+/** 정원 위 캔버스(#gardenSky)에 비·눈·반딧불을 그린다. 정원이 다시 그려져도 계속 동작 */
+export function startSkyFx(getState) {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let canvas = null, W = 0, H = 0, parts = [], kind = '';
+  const make = (k, n) => Array.from({ length: n }, () => spawn(k, true));
+  function spawn(k, anyY) {
+    const y = anyY ? Math.random() * H : -10;
+    if (k === 'rain') return { x: Math.random() * W, y, v: 7 + Math.random() * 5, l: 10 + Math.random() * 10 };
+    if (k === 'snow') return { x: Math.random() * W, y, v: .5 + Math.random() * 1.1, r: 1.5 + Math.random() * 2.5, w: Math.random() * 6 };
+    return { x: Math.random() * W, y: H * (.35 + Math.random() * .6), a: Math.random() * 6, s: .2 + Math.random() * .4, f: Math.random() * 6 };
+  }
+  (function tick() {
+    const c = document.getElementById('gardenSky');
+    const st = getState();
+    const want = !c ? '' : [st.wx === 'rain' || st.wx === 'snow' ? st.wx : '', st.fireflies ? 'fly' : ''].join('+');
+    if (c && (c !== canvas || c.clientWidth !== W || want !== kind)) {
+      canvas = c; W = c.width = c.clientWidth; H = c.height = c.clientHeight; kind = want;
+      const [w, f] = want.split('+');
+      parts = [...(w ? make(w, w === 'rain' ? Math.round(W / 6) : Math.round(W / 9)).map(p => ({ ...p, k: w })) : []),
+        ...(f ? make('fly', 14).map(p => ({ ...p, k: 'fly' })) : [])];
+    }
+    if (c && !document.hidden && kind) {
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, W, H);
+      for (const p of parts) {
+        if (p.k === 'rain') {
+          p.y += p.v; p.x -= p.v * .15;
+          if (p.y > H) Object.assign(p, spawn('rain', false));
+          ctx.strokeStyle = 'rgba(120,150,210,.45)'; ctx.lineWidth = 1.3;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.l * .15, p.y - p.l); ctx.stroke();
+        } else if (p.k === 'snow') {
+          p.y += p.v; p.w += .02; p.x += Math.sin(p.w) * .5;
+          if (p.y > H + 4) Object.assign(p, spawn('snow', false));
+          ctx.fillStyle = 'rgba(255,255,255,.95)';
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        } else {
+          p.a += .01 + Math.random() * .02; p.f += .05;
+          p.x += Math.cos(p.a) * p.s; p.y += Math.sin(p.a * 1.3) * p.s * .7;
+          if (p.x < 0) p.x = W; if (p.x > W) p.x = 0; if (p.y < H * .25) p.y = H * .25; if (p.y > H) p.y = H * .3;
+          const glow = .35 + .65 * Math.abs(Math.sin(p.f));
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 9);
+          g.addColorStop(0, `rgba(240,255,150,${glow})`); g.addColorStop(.35, `rgba(210,255,120,${glow * .45})`); g.addColorStop(1, 'rgba(210,255,120,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    } else if (c && !kind) c.getContext('2d').clearRect(0, 0, W, H);
+    if (!reduce) requestAnimationFrame(tick);
+  })();
+}

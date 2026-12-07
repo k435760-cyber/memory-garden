@@ -27,7 +27,7 @@ export function privacyHTML() {
   return `
   <header class="pp-head">
     <h2>${SVC} 개인정보 처리방침</h2>
-    <p class="pp-meta">시행일: ${CONFIG.POLICY_EFFECTIVE_DATE} · 버전 ${CONFIG.VERSION}</p>
+    <p class="pp-meta">시행일: ${CONFIG.POLICY_EFFECTIVE_DATE} · 버전 ${CONFIG.POLICY_VERSION}</p>
     <p>${SVC}은(는) 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 보호하고 관련 고충을 처리하기 위해 이 방침을 공개합니다.</p>
   </header>
 

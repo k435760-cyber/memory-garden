@@ -3,6 +3,9 @@ import { privacyHTML } from './privacy.js';
 import { createSupabaseApi, createDemoApi } from './api.js';
 import { enableCopyProtection } from './protect.js';
 import { ic, particle } from './icons.js';
+import { FLOWERS, FLOWER_KEYS } from './flowers.js';
+import { createInkPad, drawInk } from './ink.js';
+import { CITIES, WX_NAMES, PHASE_NAMES, loadSettings, saveSettings, phaseOf, currentWeather, startSkyFx } from './weather.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
@@ -11,14 +14,10 @@ const GIFTS = {
   rainbow: { icon: 'rainbow', color: '#6f9be8', name: '무지개', tint: 'sky' },
   heart: { icon: 'heart', color: '#f0739a', name: '하트', tint: 'peach' },
 };
-const FLOWERS = {
-  tulip: { name: '튤립', color: '#f7a8c4', center: '#ffe08a', ink: '#e77fa6' },
-  cosmos: { name: '코스모스', color: '#d8b9ff', center: '#ffd86b', ink: '#a98be8' },
-  daisy: { name: '데이지', color: '#ffffff', center: '#ffcf5c', ink: '#d9a93a' },
-  rose: { name: '장미', color: '#ffadb8', center: '#f17d93', ink: '#e8687f' },
-  hydrangea: { name: '수국', color: '#a9c9ff', center: '#d6c3ff', ink: '#6f9be8' },
-};
 const PAPERS = { snow: '눈꽃', blossom: '벚꽃', mint: '민트', lavender: '라벤더', night: '겨울밤' };
+const THEMES = { snow: ['눈꽃 들판', 'sky'], blossom: ['벚꽃 언덕', 'pink'], mint: ['민트 숲', 'mint'], lavender: ['라벤더 밭', 'lav'], honey: ['꿀빛 정원', 'butter'] };
+const DECOR = { tree: ['트리', '#4fae86'], lantern: ['등불', '#e0a23a'], bench: ['벤치', '#b0866a'], star: ['별', '#e8b93a'], house: ['오두막', '#a98be8'], gift: ['선물상자', '#e77fa6'], snowflake: ['눈결정', '#6f9be8'], heart: ['하트', '#f0739a'] };
+const DECOR_MAX = 20;
 const AV_COLORS = ['#b9a6f5', '#f5a3c2', '#8fc9f2', '#7fd3ad', '#f4c27a', '#f2a28a'];
 
 /* ================= 유틸 ================= */
@@ -40,6 +39,9 @@ function ago(d) {
 }
 function convTime(d) { return sameDay(d, Date.now()) ? clock(d) : new Date(d).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }); }
 const josa = (w, pair) => { const c = String(w).charCodeAt(String(w).length - 1); const has = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; const [a, b] = pair.split('/'); return w + (has ? a : b); };
+const at = l => l.deliver_at || l.created_at; // 받은 사람 기준 도착 시각
+const pending = l => l.delivered === false;
+const fmtWhen = d => new Date(d).toLocaleString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const giftLabel = l => l.kind === 'flower' ? (FLOWERS[l.style]?.name || '꽃') : GIFTS[l.kind].name;
 const giftColor = l => l.kind === 'flower' ? (FLOWERS[l.style]?.ink || GIFTS.flower.color) : GIFTS[l.kind].color;
 const giftIcon = (l, size = 18) => ic(GIFTS[l.kind].icon, size, giftColor(l));
@@ -50,7 +52,9 @@ let api;
 const S = {
   me: null, profile: null, people: new Map(), letters: [], convs: [], online: new Set(),
   tab: 'garden', mailMode: 'in', mailKind: 'all', friendQuery: '',
-  write: { to: null, kind: 'letter', style: 'snow', body: '' },
+  write: { to: null, kind: 'letter', style: 'snow', body: '', mode: 'type', ink: null, when: 'now', at: '' },
+  garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
+  settings: loadSettings(), wx: 'clear',
   chat: { partner: null, msgs: [], room: null, typing: false, typingTimer: null, sentTyping: 0 },
   live: null, started: false,
 };
@@ -98,7 +102,7 @@ function flyEnvelope(fromEl, iconHTML) {
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
@@ -172,15 +176,25 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 첫 번째 겨울</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 패치 2</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-lav">${ic('clock', 16)}</span>예약 편지: 12월 31일 밤, 새해 0시처럼 원하는 시각에 도착</li>
+      <li><span class="c tint-mint">${ic('brush', 16)}</span>나만의 정원 꾸미기: 테마, 장식 놓기, 끌어서 자리 옮기기</li>
+      <li><span class="c tint-pink">${ic('album', 16)}</span>추억앨범: 편지 담아두기와 메모, 친구별 기록</li>
+      <li><span class="c tint-butter">${ic('book', 16)}</span>꽃 도감: 12가지 꽃과 꽃말 모으기</li>
+      <li><span class="c tint-peach">${ic('pen', 16)}</span>손글씨 편지: 손가락이나 펜으로 직접 쓰기</li>
+      <li><span class="c tint-sky">${ic('moon', 16)}</span>실시간 정원: 낮과 밤, 비 오면 물방울, 눈 오면 겨울 정원, 밤 반딧불(설정에서 켜고 끄기)</li>
+      <li><span class="c tint-lav">${ic('chat', 16)}</span>메시지 목록이 위아래로 밀리지 않던 문제 수정</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.0.0 · 첫 번째 겨울</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('mail', 16)}</span>디지털 편지함: 받은 편지·보낸 편지, 읽음 표시</li>
       <li><span class="c tint-pink">${ic('flower', 16)}</span>꽃·무지개·하트 선물과 나만의 파스텔 정원</li>
       <li><span class="c tint-butter">${ic('chat', 16)}</span>실시간 1:1 메시지, 읽음 1 표시, 입력 중 표시</li>
       <li><span class="c tint-mint">${ic('users', 16)}</span>접속 중인 친구 표시, 눈뭉치 콕 찌르기</li>
       <li><span class="c tint-sky">${ic('lock', 16)}</span>Google 로그인, 행 단위 접근 제어(RLS)</li>
-    </ul>
+    </ul></details>
     <p class="ver-count" id="verCount">가운데 배지를 눌러 눈송이를 만들어 보세요</p>`);
   $('#verBadge', body).addEventListener('click', ev => {
     snowMade++;
@@ -242,7 +256,8 @@ function onboarding() {
 
 /* ================= 탭 ================= */
 function setTab(tab, push = true) {
-  if (!['garden', 'mailbox', 'write', 'chat', 'friends'].includes(tab)) tab = 'garden';
+  if (!['garden', 'mailbox', 'write', 'chat', 'friends', 'album', 'book'].includes(tab)) tab = 'garden';
+  if (tab !== 'garden') S.editing = null;
   S.tab = tab;
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.panel').forEach(p => p.classList.toggle('on', p.dataset.panel === tab));
@@ -254,11 +269,11 @@ $$('[data-tab]').forEach(b => b.addEventListener('click', e => { e.preventDefaul
 addEventListener('hashchange', () => S.started && setTab(location.hash.slice(1), false));
 
 function render(which = S.tab) {
-  ({ garden: renderGarden, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends })[which]?.();
+  ({ garden: renderGarden, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends, album: renderAlbum, book: renderBook })[which]?.();
   renderBadges();
 }
 function renderBadges() {
-  const unreadMail = S.letters.filter(l => l.recipient_id === S.me.id && !l.read_at).length;
+  const unreadMail = S.letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
   const unreadChat = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
   for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat]]) {
     const d = $(`[data-badge="${k}"]`); d.hidden = !n; d.textContent = n > 99 ? '99+' : n;
@@ -273,31 +288,57 @@ function renderMe() {
 }
 
 /* ================= 정원 ================= */
+const GCOLS = 8, GROWS = 6;
+function gardenSpots(got, g) {
+  // 받은 선물을 겹치지 않게 칸에 나눠 흩뿌리고, 꾸미기에서 옮긴 자리가 있으면 그 자리를 쓴다
+  const cells = Array.from({ length: GCOLS * GROWS }, (_, i) => i).sort((x, y) => rand('cell', x) - rand('cell', y));
+  return got.slice(0, GCOLS * GROWS).map((l, i) => {
+    const cell = cells[i], col = cell % GCOLS, row = Math.floor(cell / GCOLS);
+    const saved = g.pos?.[l.id];
+    return { l, i, x: saved ? saved[0] : 8 + (col + .5) / GCOLS * 84 + (rand(l.id, 1) - .5) * 4, y: saved ? saved[1] : 30 + row * 11.5 + (rand(l.id, 2) - .5) * 4 };
+  });
+}
+function skyLabel() {
+  const set = S.settings, phase = phaseOf(set);
+  return `${set.weather === 'auto' ? esc(CITIES[set.city]?.[0] || '서울') + ' · ' : ''}${WX_NAMES[S.wx]} · ${PHASE_NAMES[phase]}`;
+}
 function renderGarden() {
   const el = $('#tab-garden');
-  const got = S.letters.filter(l => l.recipient_id === S.me.id);
+  const got = S.letters.filter(l => l.recipient_id === S.me.id && !pending(l));
   const sent = S.letters.filter(l => l.sender_id === S.me.id);
   const count = k => got.filter(l => l.kind === k).length;
-  // 받은 선물을 아이콘 배지로, 겹치지 않게 칸에 나눠 흩뿌린다
-  const COLS = 8, ROWS = 6;
-  const cells = Array.from({ length: COLS * ROWS }, (_, i) => i)
-    .sort((x, y) => rand('cell', x) - rand('cell', y));
+  const editing = !!S.editing;
+  const g = S.editing || S.garden;
+  const theme = THEMES[g.theme] ? g.theme : 'snow';
+  const phase = phaseOf(S.settings);
+  const wxIcon = { clear: phase === 'night' ? 'moon' : 'sun', cloudy: 'cloud', rain: 'rain', snow: 'snowflake' }[S.wx];
   let items = '';
-  got.slice(0, COLS * ROWS).forEach((l, i) => {
-    const cell = cells[i], col = cell % COLS, row = Math.floor(cell / COLS);
-    const x = 8 + (col + .5) / COLS * 84 + (rand(l.id, 1) - .5) * 4;
-    const y = 30 + row * 11.5 + (rand(l.id, 2) - .5) * 4;
+  for (const { l, i, x, y } of gardenSpots(got, g)) {
     const size = l.kind === 'letter' ? 20 : 18 + Math.round(rand(l.id, 3) * 6);
-    const isNew = !l.read_at ? ' is-new' : '';
-    items += `<button class="g-item tint-${GIFTS[l.kind].tint}${isNew}" data-letter="${esc(l.id)}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;animation-delay:${Math.min(i, 24) * .04}s,-${(rand(l.id, 4) * 4).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}" aria-label="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${l.kind === 'letter' ? ic(l.read_at ? 'mailOpen' : 'mail', size, GIFTS.letter.color) : giftIcon(l, size)}</button>`;
-  });
-  const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(l.created_at)}</time></li>`).join('');
+    const tint = l.kind === 'flower' ? (FLOWERS[l.style]?.tint || 'pink') : GIFTS[l.kind].tint;
+    items += `<button class="g-item tint-${tint}${l.read_at ? '' : ' is-new'}" data-letter="${esc(l.id)}" style="left:${(+x).toFixed(1)}%;top:${(+y).toFixed(1)}%;animation-delay:${Math.min(i, 24) * .04}s,-${(rand(l.id, 4) * 4).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}" aria-label="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${l.kind === 'letter' ? ic(l.read_at ? 'mailOpen' : 'mail', size, GIFTS.letter.color) : giftIcon(l, size)}</button>`;
+  }
+  const decor = (g.decor || []).filter(d => DECOR[d.k]).map((d, i) => `<span class="g-decor" data-decor="${i}" style="left:${(+d.x).toFixed(1)}%;top:${(+d.y).toFixed(1)}%" title="${DECOR[d.k][0]}">${ic(d.k, 34, DECOR[d.k][1])}${editing ? `<button class="g-x" data-rm="${i}" aria-label="${DECOR[d.k][0]} 치우기">${ic('x', 12)}</button>` : ''}</span>`).join('');
+  const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(at(l))}</time></li>`).join('');
   el.innerHTML = `
+    ${editing ? `<div class="card deco-panel">
+      <div class="deco-row"><span class="label">${ic('palette', 16)} 정원 테마</span><div class="chips">${Object.entries(THEMES).map(([k, [n, t]]) => `<button type="button" class="chip ${theme === k ? 'on' : ''}" data-theme="${k}"><i class="tint-${t}"></i>${n}</button>`).join('')}</div></div>
+      <div class="deco-row"><span class="label">${ic('tree', 16)} 장식 놓기 <small>${(g.decor || []).length} / ${DECOR_MAX}</small></span><div class="chips">${Object.entries(DECOR).map(([k, [n, c]]) => `<button type="button" class="chip" data-add="${k}">${ic(k, 16, c)} ${n}</button>`).join('')}</div></div>
+      <div class="deco-row deco-foot"><small>${ic('move', 14)} 선물과 장식을 끌어서 옮길 수 있어요</small>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" id="decoReset">${ic('undo', 14)} 자리 정리하기</button><button type="button" class="btn ghost sm" id="decoCancel">취소</button><button type="button" class="btn sm" id="decoDone">${ic('check', 14)} 완료</button></div></div>
+    </div>` : ''}
     <div class="garden-wrap">
-      <div class="garden">
+      <div class="garden theme-${theme} sky-${phase} wx-${S.wx}${editing ? ' editing' : ''}" id="garden">
+        <span class="celestial" aria-hidden="true">${ic(phase === 'night' ? 'moon' : 'sun', 34)}</span>
+        <div class="ground" aria-hidden="true"></div>
+        <canvas id="gardenSky" class="garden-sky" aria-hidden="true"></canvas>
         <div class="garden-title">${esc(S.profile?.display_name || '나')}의 겨울 정원</div>
         <div class="garden-sub">${got.length ? `받은 마음 ${got.length}개가 피어 있어요` : '아직 조용한 정원이에요. 친구에게 먼저 꽃을 건네 볼까요?'}</div>
-        ${items}
+        <div class="garden-tools">
+          <button type="button" class="sky-chip" id="skyChip" title="정원 설정">${ic(wxIcon, 15)} ${skyLabel()}</button>
+          ${editing ? '' : `<button type="button" class="sky-chip" id="decoBtn">${ic('brush', 15)} 꾸미기</button>`}
+        </div>
+        ${decor}${items}
       </div>
       <div class="stats">
         ${['letter', 'flower', 'rainbow', 'heart'].map(k => `<div class="card stat"><span class="ic tint-${GIFTS[k].tint}">${ic(GIFTS[k].icon, 22, GIFTS[k].color)}</span><div><b>${count(k)}</b><span>받은 ${GIFTS[k].name}</span></div></div>`).join('')}
@@ -307,15 +348,160 @@ function renderGarden() {
         </div>
       </div>
     </div>`;
-  $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
+  $('#skyChip', el).addEventListener('click', openSettings);
+  if (!editing) {
+    $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
+    $('#decoBtn', el).addEventListener('click', () => { S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
+    return;
+  }
+  const E = S.editing;
+  $$('[data-theme]', el).forEach(b => b.addEventListener('click', () => { E.theme = b.dataset.theme; renderGarden(); }));
+  $$('[data-add]', el).forEach(b => b.addEventListener('click', () => {
+    if (E.decor.length >= DECOR_MAX) return toast(`장식은 ${DECOR_MAX}개까지 놓을 수 있어요`, 'alert');
+    E.decor.push({ k: b.dataset.add, x: +(20 + Math.random() * 60).toFixed(1), y: +(55 + Math.random() * 30).toFixed(1) });
+    renderGarden();
+  }));
+  $$('[data-rm]', el).forEach(b => {
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', () => { E.decor.splice(+b.dataset.rm, 1); renderGarden(); });
+  });
+  $('#decoReset', el).addEventListener('click', () => { E.pos = {}; renderGarden(); });
+  $('#decoCancel', el).addEventListener('click', () => { S.editing = null; renderGarden(); });
+  $('#decoDone', el).addEventListener('click', async e => {
+    const ids = new Set(got.map(l => l.id));
+    E.pos = Object.fromEntries(Object.entries(E.pos || {}).filter(([k]) => ids.has(k)));
+    e.currentTarget.disabled = true;
+    try { await api.saveGarden(E); S.garden = E; S.editing = null; renderGarden(); toast('정원을 새로 꾸몄어요', 'flower'); }
+    catch (ex) { e.currentTarget.disabled = false; toast('저장하지 못했어요: ' + esc(ex.message), 'alert'); }
+  });
+  // 끌어서 옮기기 (마우스·터치 공통)
+  const box = $('#garden', el);
+  $$('[data-letter], [data-decor]', box).forEach(it => it.addEventListener('pointerdown', e => {
+    e.preventDefault(); it.setPointerCapture(e.pointerId); it.classList.add('dragging');
+    const r = box.getBoundingClientRect();
+    let x = 0, y = 0;
+    const move = ev => {
+      x = Math.min(96, Math.max(4, (ev.clientX - r.left) / r.width * 100));
+      y = Math.min(94, Math.max(14, (ev.clientY - r.top) / r.height * 100));
+      it.style.left = x.toFixed(1) + '%'; it.style.top = y.toFixed(1) + '%';
+    };
+    move(e);
+    it.onpointermove = move;
+    it.onpointerup = it.onpointercancel = () => {
+      it.onpointermove = it.onpointerup = it.onpointercancel = null; it.classList.remove('dragging');
+      const xy = [+x.toFixed(1), +y.toFixed(1)];
+      if (it.dataset.letter) (E.pos ||= {})[it.dataset.letter] = xy;
+      else Object.assign(E.decor[+it.dataset.decor], { x: xy[0], y: xy[1] });
+    };
+  }));
+}
+
+/* ================= 정원 설정 (날씨·시간·반딧불) ================= */
+async function refreshSky() {
+  S.wx = await currentWeather(S.settings);
+  if (S.tab === 'garden') renderGarden();
+}
+function applyBgSnow() { $('#snow').hidden = !S.settings.bgSnow; }
+function openSettings() {
+  const set = S.settings;
+  const radio = (name, opts) => `<div class="seg">${opts.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" class="${set[name] === v ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  const body = openModal(`
+    <h2>${ic('settings', 22)} 정원 설정</h2>
+    <p style="margin:0 0 12px;color:var(--ink-faint);font-size:13px">이 기기에만 저장돼요.</p>
+    <div class="set-list">
+      <div class="set-row"><div><b>${ic('sparkle', 16)} 밤 반딧불</b><small>밤(19시~5시)이 되면 정원에 반딧불이 날아다녀요</small></div><label class="switch"><input type="checkbox" data-toggle="fireflies" ${set.fireflies ? 'checked' : ''}><i></i></label></div>
+      <div class="set-row"><div><b>${ic('snowflake', 16)} 배경 눈 내리기</b><small>화면 전체에 내리는 눈</small></div><label class="switch"><input type="checkbox" data-toggle="bgSnow" ${set.bgSnow ? 'checked' : ''}><i></i></label></div>
+      <div class="set-row col"><div><b>${ic('cloud', 16)} 날씨</b><small>비가 오면 꽃에 물방울이, 눈이 오면 겨울 정원이 돼요</small></div>${radio('weather', [['auto', '실제 날씨'], ['clear', '맑음'], ['rain', '비'], ['snow', '눈']])}</div>
+      <div class="set-row col" id="cityRow" ${set.weather === 'auto' ? '' : 'hidden'}><div><b>${ic('pin', 16)} 지역</b><small>선택한 도시의 현재 날씨를 Open-Meteo에서 받아와요. 기기의 위치 정보는 사용하지 않아요.</small></div>
+        <select class="input" id="citySel">${Object.entries(CITIES).map(([k, [n]]) => `<option value="${k}" ${set.city === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div class="set-row col"><div><b>${ic('clock', 16)} 시간</b><small>자동이면 지금 시각에 따라 새벽·낮·노을·밤으로 바뀌어요</small></div>${radio('time', [['auto', '자동'], ['day', '항상 낮'], ['night', '항상 밤']])}</div>
+    </div>`);
+  const changed = () => { saveSettings(S.settings); applyBgSnow(); refreshSky(); };
+  $$('[data-toggle]', body).forEach(c => c.addEventListener('change', () => { S.settings[c.dataset.toggle] = c.checked; changed(); }));
+  $$('[data-set]', body).forEach(b => b.addEventListener('click', () => {
+    S.settings[b.dataset.set] = b.dataset.v;
+    $$(`[data-set="${b.dataset.set}"]`, body).forEach(x => x.classList.toggle('on', x === b));
+    $('#cityRow', body).hidden = S.settings.weather !== 'auto';
+    changed();
+  }));
+  $('#citySel', body).addEventListener('change', e => { S.settings.city = e.target.value; changed(); });
+}
+
+/* ================= 꽃 도감 ================= */
+function renderBook() {
+  const el = $('#tab-book');
+  const flowers = S.letters.filter(l => l.recipient_id === S.me.id && !pending(l) && l.kind === 'flower');
+  const by = {};
+  for (const l of [...flowers].sort((a, b) => new Date(at(a)) - new Date(at(b)))) (by[l.style] ||= []).push(l);
+  const have = FLOWER_KEYS.filter(k => by[k]).length;
+  el.innerHTML = `
+    <div class="section-title"><h2>꽃 도감</h2><p>친구에게 받은 꽃이 도감에 모여요</p></div>
+    <div class="card book-progress"><div><b>${have}</b> / ${FLOWER_KEYS.length} 종류를 모았어요</div><div class="bar"><i style="width:${have / FLOWER_KEYS.length * 100}%"></i></div></div>
+    <div class="book-grid">${FLOWER_KEYS.map((k, n) => {
+      const f = FLOWERS[k], list = by[k];
+      if (!list) return `<div class="card book-card locked"><span class="book-ic">${ic('flower', 34, '#c3c7dc')}</span><div class="book-no">No.${String(n + 1).padStart(2, '0')}</div><b>${esc(f.name)}</b><small>${esc(f.season)}의 꽃</small><p class="book-mean">꽃말: ? ? ?</p><p class="book-note">아직 받지 못한 꽃이에요</p></div>`;
+      const first = list[0];
+      return `<button class="card book-card" data-letter="${esc(list[list.length - 1].id)}"><span class="book-ic tint-${f.tint}">${ic('flower', 34, f.ink)}</span><div class="book-no">No.${String(n + 1).padStart(2, '0')}</div><b>${esc(f.name)}</b><small>${esc(f.season)}의 꽃 · ${list.length}송이</small>
+        <p class="book-mean">“${esc(f.meaning)}”</p><p class="book-note">${esc(f.note)}</p>
+        <p class="book-first">${ic('calendar', 13)} ${new Date(at(first)).toLocaleDateString('ko-KR')} · ${esc(person(first.sender_id).display_name)}님이 처음 건넴</p></button>`;
+    }).join('')}</div>`;
+  $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
+}
+
+/* ================= 추억앨범 ================= */
+function renderAlbum() {
+  const el = $('#tab-album');
+  const pinned = S.albumMode === 'pinned';
+  let inner = '';
+  if (pinned) {
+    const list = [...S.album.values()].map(a => ({ a, l: S.letters.find(l => l.id === a.letter_id) })).filter(x => x.l)
+      .sort((x, y) => new Date(at(y.l)) - new Date(at(x.l)));
+    const groups = new Map();
+    for (const x of list) { const d = new Date(at(x.l)); const key = `${d.getFullYear()}년 ${d.getMonth() + 1}월`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(x); }
+    inner = list.length ? [...groups].map(([m, xs]) => `<h3 class="album-month">${ic('calendar', 16)} ${m}</h3><div class="album-grid">${xs.map(({ a, l }) => {
+      const mine = l.sender_id === S.me.id, other = person(mine ? l.recipient_id : l.sender_id);
+      return `<button class="card album-card" data-letter="${esc(l.id)}">
+        <span class="album-pin">${ic('pin', 14)}</span>
+        <div class="album-top"><span class="ic tint-${l.kind === 'flower' ? (FLOWERS[l.style]?.tint || 'pink') : GIFTS[l.kind].tint}">${giftIcon(l, 20)}</span><div><b>${mine ? 'To.' : 'From.'} ${esc(other.display_name)}</b><small>${new Date(at(l)).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} · ${esc(giftLabel(l))}</small></div></div>
+        ${l.body ? `<p class="album-body">${esc(l.body.slice(0, 90))}${l.body.length > 90 ? '…' : ''}</p>` : l.ink_v ? '<p class="album-body">손글씨 편지</p>' : ''}
+        ${a.note ? `<p class="album-note">${esc(a.note)}</p>` : ''}
+      </button>`;
+    }).join('')}</div>`).join('') : `<div class="empty card"><b>${ic('album', 40)}</b>아직 담아둔 추억이 없어요.<br>편지를 열고 <b style="display:inline;font-size:inherit">앨범에 담기</b>를 눌러 보세요</div>`;
+  } else {
+    const stats = new Map();
+    for (const l of S.letters) {
+      if (pending(l) && l.recipient_id === S.me.id) continue;
+      const mine = l.sender_id === S.me.id, o = mine ? l.recipient_id : l.sender_id;
+      const s = stats.get(o) || { id: o, sent: 0, got: 0, first: at(l), last: at(l), list: [] };
+      s[mine ? 'sent' : 'got']++; s.list.push(l);
+      if (at(l) < s.first) s.first = at(l); if (at(l) > s.last) s.last = at(l);
+      stats.set(o, s);
+    }
+    const arr = [...stats.values()].sort((a, b) => (b.sent + b.got) - (a.sent + a.got));
+    const cur = stats.get(S.albumFriend) || arr[0];
+    inner = arr.length ? `<div class="friend-pick">${arr.map(s => `<button class="rp ${cur?.id === s.id ? 'on' : ''}" data-friend="${esc(s.id)}">${avatar(person(s.id))}<span>${esc(person(s.id).display_name)}</span></button>`).join('')}</div>
+      ${cur ? `<div class="card friend-story">
+        <div class="story-head">${avatar(person(cur.id))}<div><b>${esc(person(cur.id).display_name)}님과의 기록</b><small>${new Date(cur.first).toLocaleDateString('ko-KR')}부터 · 주고받은 마음 ${cur.sent + cur.got}개</small></div></div>
+        <div class="story-stats"><span>${ic('send', 14)} 보낸 마음 <b>${cur.sent}</b></span><span>${ic('inbox', 14)} 받은 마음 <b>${cur.got}</b></span>${Object.keys(GIFTS).map(k => { const n = cur.list.filter(l => l.kind === k).length; return n ? `<span>${ic(GIFTS[k].icon, 14, GIFTS[k].color)} ${GIFTS[k].name} <b>${n}</b></span>` : ''; }).join('')}</div>
+        <ol class="timeline">${[...cur.list].sort((a, b) => new Date(at(b)) - new Date(at(a))).map(l => { const mine = l.sender_id === S.me.id; return `<li class="${mine ? 'mine' : ''}"><button data-letter="${esc(l.id)}"><span class="tl-dot">${giftIcon(l, 14)}</span><span class="tl-text"><b>${mine ? '내가 보낸' : '받은'} ${esc(giftLabel(l))}</b>${S.album.has(l.id) ? ` ${ic('pin', 12, '#e77fa6')}` : ''}${pending(l) ? ' <small class="sched">예약</small>' : ''}<small>${esc((l.body || (l.ink_v ? '손글씨 편지' : '')).slice(0, 50))}</small></span><time>${new Date(at(l)).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' })}</time></button></li>`; }).join('')}</ol>
+      </div>` : ''}` : `<div class="empty card"><b>${ic('users', 40)}</b>아직 주고받은 마음이 없어요</div>`;
+  }
+  el.innerHTML = `
+    <div class="section-title"><h2>추억앨범</h2><p>${pinned ? `담아둔 추억 ${S.album.size}개` : '친구와 주고받은 마음의 기록'}</p></div>
+    <div class="seg"><button data-am="pinned" class="${pinned ? 'on' : ''}">${ic('pin', 14)} 담아둔 추억</button><button data-am="friends" class="${pinned ? '' : 'on'}">${ic('users', 14)} 친구별 기록</button></div>
+    ${inner}`;
+  $$('[data-am]', el).forEach(b => b.addEventListener('click', () => { S.albumMode = b.dataset.am; renderAlbum(); }));
+  $$('[data-friend]', el).forEach(b => b.addEventListener('click', () => { S.albumFriend = b.dataset.friend; renderAlbum(); }));
+  $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
 }
 
 /* ================= 편지함 ================= */
 function renderMailbox() {
   const el = $('#tab-mailbox');
   const inbox = S.mailMode === 'in';
-  const list = S.letters.filter(l => (inbox ? l.recipient_id : l.sender_id) === S.me.id && (S.mailKind === 'all' || l.kind === S.mailKind));
+  const list = S.letters.filter(l => (inbox ? l.recipient_id : l.sender_id) === S.me.id && (S.mailKind === 'all' || l.kind === S.mailKind))
+    .sort((x, y) => (pending(y) - pending(x)) || new Date(at(y)) - new Date(at(x)));
   el.innerHTML = `
     <div class="section-title"><h2>디지털 편지함</h2><p>${inbox ? '나에게 도착한 마음' : '내가 보낸 마음'}</p></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -325,13 +511,16 @@ function renderMailbox() {
     ${list.length ? `<div class="mail-grid">${list.map(l => {
       const other = person(inbox ? l.sender_id : l.recipient_id);
       const paper = l.kind === 'letter' ? l.style : ({ flower: 'blossom', rainbow: 'snow', heart: 'lavender' })[l.kind];
-      return `<button class="envelope paper-${esc(PAPERS[paper] ? paper : 'snow')}" data-letter="${esc(l.id)}">
+      const label = l.kind === 'letter' && l.ink_v ? '손글씨 편지' : giftLabel(l);
+      return `<button class="envelope paper-${esc(PAPERS[paper] ? paper : 'snow')}${pending(l) ? ' scheduled' : ''}" data-letter="${esc(l.id)}">
         ${inbox && !l.read_at ? '<span class="new">NEW</span>' : ''}
+        ${pending(l) ? `<span class="new sched">${ic('clock', 12)} 예약</span>` : ''}
+        ${S.album.has(l.id) ? `<span class="pinmark">${ic('pin', 13)}</span>` : ''}
         <span class="stamp">${giftIcon(l, 22)}</span>
-        <span class="seal">${ic('snowflake', 16)}</span>
+        <span class="seal">${ic(l.ink_v ? 'brush' : 'snowflake', 16)}</span>
         <span class="who">${inbox ? 'From.' : 'To.'} ${esc(other.display_name)}</span>
-        <span class="when">${ago(l.created_at)} · ${esc(giftLabel(l))}</span>
-        ${!inbox ? `<span class="readmark">${l.read_at ? ic('check', 13) + ' 읽음' : '안 읽음'}</span>` : ''}
+        <span class="when">${pending(l) ? `${esc(fmtWhen(l.deliver_at))} 도착 예정` : `${ago(at(l))} · ${esc(label)}`}</span>
+        ${!inbox && !pending(l) ? `<span class="readmark">${l.read_at ? ic('check', 13) + ' 읽음' : '안 읽음'}</span>` : ''}
       </button>`;
     }).join('')}</div>` : `<div class="empty card"><b>${ic('inbox', 40)}</b>${inbox ? '아직 도착한 편지가 없어요' : '아직 보낸 편지가 없어요'}<br><button class="btn sm" style="margin-top:12px" data-go="write">첫 편지 쓰기</button></div>`}`;
   $$('[data-mode]', el).forEach(b => b.addEventListener('click', () => { S.mailMode = b.dataset.mode; renderMailbox(); }));
@@ -342,26 +531,45 @@ function renderMailbox() {
 function letterHTML(l, preview = false) {
   const from = person(l.sender_id), to = person(l.recipient_id);
   const paper = l.kind === 'letter' ? (PAPERS[l.style] ? l.style : 'snow') : ({ flower: 'blossom', rainbow: 'snow', heart: 'lavender' })[l.kind];
-  const big = l.kind === 'letter' ? '' : `<div class="gift-big"><span class="gift-badge tint-${GIFTS[l.kind].tint}">${giftIcon(l, 60)}</span></div>
-    <p style="text-align:center;position:relative;margin:10px 0 0;font-family:var(--hand);font-size:22px">${esc(giftLabel(l))} ${l.kind === 'flower' ? '한 송이를' : '하나를'} 보냈어요</p>`;
+  const f = l.kind === 'flower' ? FLOWERS[l.style] : null;
+  const big = l.kind === 'letter' ? '' : `<div class="gift-big"><span class="gift-badge tint-${f?.tint || GIFTS[l.kind].tint}">${giftIcon(l, 60)}</span></div>
+    <p style="text-align:center;position:relative;margin:10px 0 0;font-family:var(--hand);font-size:22px">${esc(giftLabel(l))} ${l.kind === 'flower' ? '한 송이를' : '하나를'} 보냈어요</p>
+    ${f ? `<p class="flower-mean">꽃말 · ${esc(f.meaning)}</p>` : ''}`;
+  const hand = l.kind === 'letter' && (l.ink || l.ink_v);
+  const dateStr = pending(l) ? `${fmtWhen(l.deliver_at)} 도착 예정` : at(l) ? new Date(at(l)).toLocaleDateString('ko-KR') : '';
   return `<div class="letter-open paper-${paper}${preview ? ' still' : ''}">
     <p class="to">To. ${esc(to.display_name)}</p>
     ${big}
-    ${l.body ? `<div class="body">${esc(l.body)}</div>` : l.kind === 'letter' && preview ? '<div class="body" style="opacity:.5">여기에 마음을 적어 주세요…</div>' : ''}
-    <p class="from">From. ${esc(from.display_name)}${l.created_at ? ` · <small>${new Date(l.created_at).toLocaleDateString('ko-KR')}</small>` : ''}</p>
+    ${hand ? '<div class="ink-view"><canvas class="ink-canvas"></canvas></div>' : ''}
+    ${l.body ? `<div class="body">${esc(l.body)}</div>` : l.kind === 'letter' && preview && !hand ? '<div class="body" style="opacity:.5">여기에 마음을 적어 주세요…</div>' : ''}
+    <p class="from">From. ${esc(from.display_name)}${dateStr ? ` · <small>${esc(dateStr)}</small>` : ''}</p>
   </div>`;
+}
+async function paintInk(root, l) {
+  const cv = $('.ink-view canvas', root); if (!cv) return;
+  if (!l.ink && l.ink_v) { try { l.ink = await api.letterInk(l.id); } catch { /* 아래에서 빈 캔버스 */ } }
+  drawInk(cv, l.ink);
 }
 async function openLetter(id) {
   const l = S.letters.find(x => x.id === id);
   if (!l) return;
   const inbox = l.recipient_id === S.me.id;
   const other = inbox ? l.sender_id : l.recipient_id;
+  const albumBox = () => {
+    const a = S.album.get(l.id);
+    return a ? `<div class="album-box on"><span>${ic('pin', 15, '#e77fa6')} 앨범에 담아둔 편지</span>
+        <input class="input" id="albumNote" maxlength="120" placeholder="이 추억에 남길 한 줄 메모" value="${esc(a.note || '')}">
+        <button class="btn ghost sm" data-act="noteSave">메모 저장</button><button class="btn ghost sm" data-act="unpin">빼기</button></div>`
+      : `<div class="album-box"><button class="btn ghost sm" data-act="pin">${ic('album', 15)} 추억앨범에 담기</button></div>`;
+  };
   const body = openModal(`${letterHTML(l)}
+    ${pending(l) ? `<p class="sched-note">${ic('clock', 15)} 아직 배달 전이에요. ${esc(person(other).display_name)}님은 ${esc(fmtWhen(l.deliver_at))}에 받아요.</p>` : `<div id="albumWrap">${albumBox()}</div>`}
     <div class="letter-actions">
-      <button class="btn ghost sm" data-act="hide">내 편지함에서 지우기</button>
+      ${pending(l) ? `<button class="btn ghost sm" data-act="cancel" style="color:#d6456e">${ic('x', 15)} 예약 취소</button>` : `<button class="btn ghost sm" data-act="hide">내 편지함에서 지우기</button>`}
       <button class="btn ghost sm" data-act="chat">${ic('chat', 15)} 메시지</button>
       ${inbox ? `<button class="btn ghost sm" data-act="heart">${ic('heart', 15, GIFTS.heart.color)} 하트로 답하기</button><button class="btn sm" data-act="reply">${ic('pen', 15)} 답장 쓰기</button>` : ''}
     </div>`);
+  paintInk(body, l);
   if (inbox && !l.read_at) {
     l.read_at = new Date().toISOString();
     const r = $('.letter-open', body).getBoundingClientRect();
@@ -369,26 +577,60 @@ async function openLetter(id) {
     api.markLetterRead(id).catch(() => {});
     renderBadges(); if (S.tab !== 'garden') render();
   }
-  $$('[data-act]', body).forEach(b => b.addEventListener('click', async () => {
+  const wire = () => $$('[data-act]', body).forEach(b => { if (b.dataset.wired) return; b.dataset.wired = 1; b.addEventListener('click', () => act(b)); });
+  const redrawAlbum = () => { $('#albumWrap', body).innerHTML = albumBox(); wire(); if (S.tab === 'album' || S.tab === 'mailbox') render(); };
+  async function act(b) {
     const a = b.dataset.act;
     if (a === 'reply') { closeModal(); S.write = { ...S.write, to: other, kind: 'letter' }; setTab('write'); }
     if (a === 'chat') { closeModal(); openChat(other); }
     if (a === 'heart') { await quickGift(other, 'heart', b, '고마워요'); b.disabled = true; }
+    if (a === 'pin' || a === 'noteSave') {
+      b.disabled = true;
+      try {
+        const row = await api.albumAdd(l.id, $('#albumNote', body)?.value.trim() || S.album.get(l.id)?.note || null);
+        S.album.set(l.id, row); redrawAlbum();
+        if (a === 'pin') { const r = $('#albumWrap', body).getBoundingClientRect(); burst(['sparkle', 'petal'], r.left + 60, r.top, 10, 80); toast('추억앨범에 담았어요', 'check'); }
+        else toast('메모를 저장했어요', 'check');
+      } catch (e) { b.disabled = false; toast('담지 못했어요: ' + esc(e.message), 'alert'); }
+    }
+    if (a === 'unpin') {
+      try { await api.albumRemove(l.id); S.album.delete(l.id); redrawAlbum(); } catch (e) { toast('빼지 못했어요: ' + esc(e.message), 'alert'); }
+    }
+    if (a === 'cancel') {
+      if (!confirm('예약한 편지를 취소할까요? 편지는 삭제돼요.')) return;
+      try {
+        if (!(await api.cancelLetter(id))) throw new Error('이미 배달된 편지예요');
+        S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('예약을 취소했어요', 'trash');
+      } catch (e) { toast('취소하지 못했어요: ' + esc(e.message), 'alert'); }
+    }
     if (a === 'hide') {
       if (!confirm('내 편지함에서 지울까요? 상대방의 편지함에는 남아 있어요.')) return;
-      try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('편지를 지웠어요', 'trash'); }
+      try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); S.album.delete(id); closeModal(); render(); toast('편지를 지웠어요', 'trash'); }
       catch (e) { toast('지우지 못했어요: ' + esc(e.message), 'alert'); }
     }
-  }));
+  }
+  wire();
 }
 
 /* ================= 보내기 ================= */
+const pad2 = n => String(n).padStart(2, '0');
+const toLocalInput = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function schedulePresets() {
+  const now = new Date(), y = now.getFullYear();
+  let eve = new Date(y, 11, 31, 23, 59); if (eve - now < 5 * 60000) eve = new Date(y + 1, 11, 31, 23, 59);
+  const ny = new Date(y + 1, 0, 1, 0, 0);
+  const hour = new Date(Math.ceil((now.getTime() + 60 * 60000) / 60000) * 60000);
+  const morn = new Date(y, now.getMonth(), now.getDate() + 1, 9, 0);
+  return [['12월 31일 밤 11:59', eve], ['새해 1월 1일 0시', ny], ['1시간 뒤', hour], ['내일 아침 9시', morn]];
+}
 function renderWrite() {
   const el = $('#tab-write');
   const w = S.write;
   const people = others();
-  const styles = w.kind === 'letter' ? Object.entries(PAPERS).map(([k, n]) => `<button type="button" class="chip paper-${k} ${w.style === k ? 'on' : ''}" data-style="${k}"><i></i>${n}</button>`).join('')
-    : w.kind === 'flower' ? Object.entries(FLOWERS).map(([k, f]) => `<button type="button" class="chip ${w.style === k ? 'on' : ''}" data-style="${k}">${ic('flower', 15, f.ink)} ${f.name}</button>`).join('') : '';
+  const isLetter = w.kind === 'letter', hand = isLetter && w.mode === 'hand';
+  const styles = isLetter ? Object.entries(PAPERS).map(([k, n]) => `<button type="button" class="chip paper-${k} ${w.style === k ? 'on' : ''}" data-style="${k}"><i></i>${n}</button>`).join('')
+    : w.kind === 'flower' ? FLOWER_KEYS.map(k => { const f = FLOWERS[k]; return `<button type="button" class="chip flower-chip ${w.style === k ? 'on' : ''}" data-style="${k}" title="꽃말: ${esc(f.meaning)}">${ic('flower', 15, f.ink)} ${f.name}</button>`; }).join('') : '';
+  const minAt = toLocalInput(new Date(Date.now() + 6 * 60000));
   el.innerHTML = `
     <div class="section-title"><h2>마음 보내기</h2><p>한 해 동안 고마웠던 사람에게</p></div>
     <div class="write-wrap">
@@ -401,25 +643,39 @@ function renderWrite() {
         <div class="field"><span class="label">무엇을 보낼까요?</span>
           <div class="kinds">${Object.entries(GIFTS).map(([k, g]) => `<button type="button" class="kind ${w.kind === k ? 'on' : ''}" data-kind="${k}"><b>${ic(g.icon, 28, g.color)}</b>${g.name}</button>`).join('')}</div>
         </div>
-        ${styles ? `<div class="field"><span class="label">${w.kind === 'letter' ? '편지지' : '꽃 종류'}</span><div class="chips">${styles}</div></div>` : ''}
-        <div class="field"><label for="wBody">${w.kind === 'letter' ? '편지 내용' : '한 줄 메모 (선택)'}</label>
-          <textarea class="textarea" id="wBody" maxlength="${w.kind === 'letter' ? 2000 : 120}" placeholder="${w.kind === 'letter' ? '올해 고마웠던 순간을 적어 보세요' : '짧은 한마디를 남겨도 좋아요'}" style="${w.kind === 'letter' ? '' : 'min-height:70px'}">${esc(w.body)}</textarea>
+        ${styles ? `<div class="field"><span class="label">${isLetter ? '편지지' : '꽃 종류'}</span><div class="chips">${styles}</div>
+          ${w.kind === 'flower' ? `<p class="flower-hint" id="flowerHint">${ic('book', 14)} ${esc(FLOWERS[w.style]?.name)}의 꽃말 · <b>${esc(FLOWERS[w.style]?.meaning)}</b></p>` : ''}</div>` : ''}
+        ${isLetter ? `<div class="field"><span class="label">쓰는 방법</span>
+          <div class="seg" style="margin:0"><button type="button" data-wmode="type" class="${hand ? '' : 'on'}">${ic('keyboard', 15)} 키보드</button><button type="button" data-wmode="hand" class="${hand ? 'on' : ''}">${ic('brush', 15)} 손글씨</button></div></div>` : ''}
+        ${hand ? `<div class="field"><span class="label">손글씨 편지</span><div class="ink-pad paper-${PAPERS[w.style] ? w.style : 'snow'}" id="inkPad"></div></div>`
+        : `<div class="field"><label for="wBody">${isLetter ? '편지 내용' : '한 줄 메모 (선택)'}</label>
+          <textarea class="textarea" id="wBody" maxlength="${isLetter ? 2000 : 120}" placeholder="${isLetter ? '올해 고마웠던 순간을 적어 보세요' : '짧은 한마디를 남겨도 좋아요'}" style="${isLetter ? '' : 'min-height:70px'}">${esc(w.body)}</textarea>
           <div class="count" id="wCount"></div>
+        </div>`}
+        <div class="field"><span class="label">언제 도착할까요?</span>
+          <div class="seg" style="margin:0"><button type="button" data-when="now" class="${w.when === 'now' ? 'on' : ''}">${ic('send', 15)} 지금 보내기</button><button type="button" data-when="later" class="${w.when === 'later' ? 'on' : ''}">${ic('clock', 15)} 예약하기</button></div>
+          ${w.when === 'later' ? `<div class="sched-box">
+            <div class="chips">${schedulePresets().map(([n, d]) => `<button type="button" class="chip" data-preset="${toLocalInput(d)}">${ic('calendar', 14)} ${n}</button>`).join('')}</div>
+            <input class="input" type="datetime-local" id="wAt" min="${minAt}" value="${esc(w.at)}">
+            <small id="wAtHint">${w.at ? `${esc(fmtWhen(new Date(w.at)))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'}</small>
+          </div>` : ''}
         </div>
         <p class="err" id="wErr">${isActive() ? '' : '법정대리인 동의가 확인되면 보낼 수 있어요.'}</p>
-        <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${ic('send', 16)} ${GIFTS[w.kind].name} 보내기</button>
+        <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${ic(w.when === 'later' ? 'clock' : 'send', 16)} ${GIFTS[w.kind].name} ${w.when === 'later' ? '예약하기' : '보내기'}</button>
       </form>
       <div class="card preview"><div class="label">미리보기</div><div id="wPreview"></div></div>
     </div>`;
   const form = $('#writeForm', el);
   const ta = $('#wBody', el);
   const upd = () => {
-    w.body = ta.value;
-    $('#wCount', el).textContent = `${ta.value.length} / ${ta.maxLength}`;
-    $('#wPreview', el).innerHTML = letterHTML({ sender_id: S.me.id, recipient_id: w.to || 'none', kind: w.kind, style: w.style, body: w.body.trim() || null, id: 'preview' }, true)
-      .replace('To. 알 수 없음', 'To. 받는 사람');
+    if (ta) { w.body = ta.value; $('#wCount', el).textContent = `${ta.value.length} / ${ta.maxLength}`; }
+    const pv = { sender_id: S.me.id, recipient_id: w.to || 'none', kind: w.kind, style: w.style, body: hand ? null : w.body.trim() || null, ink: hand ? w.ink : null, ink_v: hand ? 1 : null, id: 'preview' };
+    $('#wPreview', el).innerHTML = letterHTML(pv, true).replace('To. 알 수 없음', 'To. 받는 사람');
+    if (hand) drawInk($('#wPreview .ink-view canvas', el), w.ink);
   };
-  ta.addEventListener('input', upd); upd();
+  ta?.addEventListener('input', upd);
+  if (hand) createInkPad($('#inkPad', el), w.ink, d => { w.ink = d; upd(); });
+  upd();
   $('#toSearch', el)?.addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.rp', el).forEach(b => { b.hidden = q && !b.dataset.name.includes(q); }); });
   $$('[data-to]', el).forEach(b => b.addEventListener('click', () => { w.to = b.dataset.to; $$('.rp', el).forEach(x => x.classList.toggle('on', x === b)); upd(); }));
   $$('[data-kind]', el).forEach(b => b.addEventListener('click', () => {
@@ -428,26 +684,48 @@ function renderWrite() {
     if (w.kind !== 'letter') w.body = w.body.slice(0, 120);
     renderWrite();
   }));
-  $$('[data-style]', el).forEach(b => b.addEventListener('click', () => { w.style = b.dataset.style; $$('[data-style]', el).forEach(x => x.classList.toggle('on', x === b)); upd(); }));
+  $$('[data-wmode]', el).forEach(b => b.addEventListener('click', () => { w.mode = b.dataset.wmode; renderWrite(); }));
+  $$('[data-when]', el).forEach(b => b.addEventListener('click', () => { w.when = b.dataset.when; renderWrite(); }));
+  const setAt = v => { w.at = v; const i = $('#wAt', el); if (i) i.value = v; $('#wAtHint', el).textContent = v ? `${fmtWhen(new Date(v))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'; };
+  $('#wAt', el)?.addEventListener('input', e => setAt(e.target.value));
+  $$('[data-preset]', el).forEach(b => b.addEventListener('click', () => { setAt(b.dataset.preset); $$('[data-preset]', el).forEach(x => x.classList.toggle('on', x === b)); }));
+  $$('[data-style]', el).forEach(b => b.addEventListener('click', () => {
+    w.style = b.dataset.style; $$('[data-style]', el).forEach(x => x.classList.toggle('on', x === b));
+    if (hand) $('#inkPad', el).className = 'ink-pad paper-' + w.style;
+    const fh = $('#flowerHint', el); if (fh) fh.innerHTML = `${ic('book', 14)} ${esc(FLOWERS[w.style].name)}의 꽃말 · <b>${esc(FLOWERS[w.style].meaning)}</b>`;
+    upd();
+  }));
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const err = $('#wErr', el);
     if (!w.to) return (err.textContent = '받는 사람을 골라 주세요.');
-    if (w.kind === 'letter' && !w.body.trim()) return (err.textContent = '편지 내용을 적어 주세요.');
+    if (hand && !w.ink) return (err.textContent = '손글씨로 마음을 적어 주세요.');
+    if (isLetter && !hand && !w.body.trim()) return (err.textContent = '편지 내용을 적어 주세요.');
+    let deliverAt = null;
+    if (w.when === 'later') {
+      const d = new Date(w.at);
+      if (!w.at || isNaN(d)) return (err.textContent = '도착할 날짜와 시각을 골라 주세요.');
+      if (d - Date.now() < 4 * 60000) return (err.textContent = '예약은 지금부터 5분 뒤부터 할 수 있어요.');
+      if (d - Date.now() > 365 * 86400000) return (err.textContent = '예약은 1년 안으로만 할 수 있어요.');
+      deliverAt = d.toISOString();
+    }
     const btn = $('#wSend', el); btn.disabled = true; err.textContent = '';
     try {
-      const row = await api.sendLetter({ to: w.to, kind: w.kind, style: w.style, body: w.body.trim() });
+      const row = await api.sendLetter({ to: w.to, kind: w.kind, style: w.style, body: hand ? null : w.body.trim(), ink: hand ? w.ink : null, deliverAt });
+      if (hand) row.ink = w.ink;
       S.letters.unshift(row);
       flyEnvelope(btn, giftIcon(row, 40));
-      toast(`<b>${esc(person(w.to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 보냈어요`, giftIcon(row, 20));
-      S.write = { to: w.to, kind: w.kind, style: w.style, body: '' };
+      const name = esc(person(w.to).display_name);
+      if (pending(row)) toast(`<b>${name}</b>님에게 ${esc(fmtWhen(row.deliver_at))}에 도착하도록 예약했어요`, 'clock', () => { S.mailMode = 'out'; setTab('mailbox'); });
+      else toast(`<b>${name}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 보냈어요`, giftIcon(row, 20));
+      S.write = { ...w, body: '', ink: null, at: '' };
       setTimeout(renderWrite, 400); renderBadges();
     } catch (ex) { err.textContent = '보내지 못했어요: ' + (ex.message || ex); btn.disabled = false; }
   });
 }
 async function quickGift(to, kind, fromEl, body = null) {
   if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
-  const style = kind === 'flower' ? Object.keys(FLOWERS)[Math.floor(Math.random() * 5)] : 'snow';
+  const style = kind === 'flower' ? FLOWER_KEYS[Math.floor(Math.random() * FLOWER_KEYS.length)] : 'snow';
   try {
     const row = await api.sendLetter({ to, kind, style, body });
     S.letters.unshift(row);
@@ -669,7 +947,7 @@ function openMe() {
       <div class="field"><label for="mBio">한 줄 소개</label><input class="input" id="mBio" maxlength="80" value="${esc(p.bio || '')}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
       <p class="err" id="mErr"></p>
       <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
-        <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 정원 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
         <button class="btn">저장</button>
       </div>
     </form>`);
@@ -680,9 +958,10 @@ function openMe() {
       S.people.set(S.profile.id, S.profile); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
+  $('#mSet', body).addEventListener('click', openSettings);
   $('#mOut', body).addEventListener('click', async () => { await api.signOut(); location.href = location.pathname; });
   $('#mLeave', body).addEventListener('click', async () => {
-    const ok = prompt('탈퇴하면 이 서비스의 프로필, 주고받은 편지·선물, 메시지가 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
+    const ok = prompt('탈퇴하면 이 서비스의 프로필, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
     if (ok !== '탈퇴') return;
     try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
     catch (ex) { $('#mErr', body).textContent = '탈퇴하지 못했어요: ' + ex.message; }
@@ -692,18 +971,33 @@ $('#meBtn').addEventListener('click', openMe);
 
 /* ================= 실시간 ================= */
 async function goLive() {
-  S.live = await api.live({
+  const H = {
     letter(l) {
-      if (S.letters.some(x => x.id === l.id)) return;
+      if (S.letters.some(x => x.id === l.id) || pending(l)) return;
+      if (l.ink) l.ink_v = 1;
       S.letters.unshift(l);
       if (!S.people.has(l.sender_id)) refreshPeople();
       const who = esc(person(l.sender_id).display_name);
+      const late = new Date(at(l)) - new Date(l.created_at) > 60000; // 예약해 둔 편지
       chime();
-      toast(`<b>${who}</b>님이 ${esc(josa(giftLabel(l), '을/를'))} 보냈어요`, giftIcon(l, 20), () => openLetter(l.id));
+      toast(late ? `<b>${who}</b>님이 예약해 둔 ${esc(josa(giftLabel(l), '이/가'))} 지금 도착했어요` : `<b>${who}</b>님이 ${esc(josa(giftLabel(l), '을/를'))} 보냈어요`, giftIcon(l, 20), () => openLetter(l.id));
       burst(giftFx(l), innerWidth - 120, 110, 12, 110);
       if (S.tab === 'garden' || S.tab === 'mailbox') render(); else renderBadges();
     },
-    letterUpdate(l) { const x = S.letters.find(y => y.id === l.id); if (x) { x.read_at = l.read_at; if (S.tab === 'mailbox') renderMailbox(); } },
+    letterUpdate(l) {
+      const x = S.letters.find(y => y.id === l.id);
+      if (!x) return;
+      const arrived = pending(x) && l.delivered;
+      x.read_at = l.read_at; if (l.delivered != null) x.delivered = l.delivered;
+      if (arrived) toast(`예약한 편지가 <b>${esc(person(x.recipient_id).display_name)}</b>님에게 도착했어요`, 'clock');
+      if (S.tab === 'mailbox' || S.tab === 'album') render();
+    },
+    letterArrive(l) {
+      // 받은 편지의 UPDATE: 예약 편지 도착(delivered) 또는 읽음 동기화
+      const x = S.letters.find(y => y.id === l.id);
+      if (!x) { if (l.delivered) H.letter(l); return; }
+      if (l.read_at && !x.read_at) { x.read_at = l.read_at; renderBadges(); }
+    },
     message(m) {
       const mine = m.sender_id === S.me.id;
       const partner = mine ? m.recipient_id : m.sender_id;
@@ -749,7 +1043,8 @@ async function goLive() {
       burst(['snow', 'snow', 'dot', 'sparkle'], innerWidth / 2, innerHeight / 3, 24, 220);
       toast(`<b>${esc(person(pl.from).display_name)}</b>님이 눈뭉치를 던졌어요! 받아칠까요?`, 'snowflake', () => openChat(pl.from));
     },
-  });
+  };
+  S.live = await api.live(H);
 }
 async function refreshPeople() {
   const list = await api.profiles();
@@ -770,22 +1065,48 @@ async function start() {
     renderMe();
     const [people, letters, convs] = await Promise.all([api.profiles(), api.letters(), api.conversations()]);
     S.people = new Map(people.map(p => [p.id, p]));
-    S.letters = letters; S.convs = convs;
+    S.letters = sortLetters(letters); S.convs = convs;
+    // 꾸미기·앨범은 없어도 정원은 열리도록 따로 불러온다
+    const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
+    S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
+    refreshSky();
+    setInterval(refreshSky, 15 * 60 * 1000);
+    let lastPhase = phaseOf(S.settings);
+    setInterval(() => { const ph = phaseOf(S.settings); if (ph !== lastPhase && S.tab === 'garden' && !S.editing) { lastPhase = ph; renderGarden(); } }, 60 * 1000);
     setTab(location.hash.slice(1) || 'garden', false);
     goLive().catch(e => console.warn('realtime', e));
     api.touch();
     setInterval(() => api.touch(), 5 * 60 * 1000);
-    const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at).length;
+    const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
     console.error(e);
     toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(e.message || e) + '</small>', 'alert');
   }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.started) markRoomRead(); });
+const sortLetters = list => list.sort((a, b) => new Date(at(b)) - new Date(at(a)));
+// 다른 탭에 있다 돌아오면 그사이 도착한 편지(예약 편지 포함)를 다시 확인
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!S.started) return;
+  markRoomRead();
+  if (Date.now() - hiddenAt < 30000) return;
+  try {
+    const fresh = await api.letters();
+    const local = new Map(S.letters.map(l => [l.id, l]));
+    const added = fresh.filter(l => !local.has(l.id) && l.recipient_id === S.me.id);
+    S.letters = sortLetters(fresh.map(l => ({ ...l, ink: local.get(l.id)?.ink })));
+    if (added.length) { chime(); toast(`새로 도착한 마음이 <b>${added.length}개</b> 있어요`, 'mail', () => setTab('mailbox')); }
+    render();
+  } catch { /* 다음 기회에 */ }
+});
 
 async function init() {
   snow();
+  applyBgSnow();
+  startSkyFx(() => ({ wx: S.wx, fireflies: S.settings.fireflies && phaseOf(S.settings) === 'night' }));
+  $$('[data-ic]').forEach(e => { e.outerHTML = ic(e.dataset.ic, 19); });
   let lastWarn = 0;
   enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', 'lock'); } });
   const demo = new URLSearchParams(location.search).has('demo');

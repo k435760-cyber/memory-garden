@@ -6,7 +6,8 @@ export const CONFIG = {
 
   SERVICE_NAME: 'Memory Garden',
   SERVICE_NAME_KO: '겨울 편지 정원',
-  VERSION: '1.0.0',
+  VERSION: '1.0.1',
+  POLICY_VERSION: '1.0.0', // 개인정보 처리방침 버전 (앱 버전과 별도)
 
   // 개인정보 처리방침
   POLICY_EFFECTIVE_DATE: '2026년 12월 6일',

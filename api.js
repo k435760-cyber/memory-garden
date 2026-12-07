@@ -1,6 +1,7 @@
 // 데이터 계층: Supabase 실제 연결 + ?demo=1 미리보기용 메모리 버전
 import { CONFIG } from './config.js';
 
+const LCOLS = 'id,sender_id,recipient_id,kind,body,style,created_at,read_at,deliver_at,delivered,ink_v:ink->v';
 const pairTopic = (a, b) => 'mg-dm:' + [a, b].sort().join('_');
 
 /* ---------------- Supabase ---------------- */
@@ -36,13 +37,21 @@ export async function createSupabaseApi() {
     async touch() { await sb.from('mg_profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', me.id); },
     async profiles() { return ok(await sb.from('mg_profiles').select('id,display_name,avatar_url,bio,status,last_seen_at,created_at').order('display_name')); },
     async letters() {
-      return ok(await sb.from('mg_letters').select('id,sender_id,recipient_id,kind,body,style,created_at,read_at')
-        .order('created_at', { ascending: false }).limit(500));
+      return ok(await sb.from('mg_letters').select(LCOLS).order('deliver_at', { ascending: false }).limit(500));
     },
     async sendLetter(l) {
-      return ok(await sb.from('mg_letters').insert({ sender_id: me.id, recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style })
-        .select('id,sender_id,recipient_id,kind,body,style,created_at,read_at').single());
+      const row = { sender_id: me.id, recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style };
+      if (l.deliverAt) row.deliver_at = l.deliverAt;
+      if (l.ink) row.ink = l.ink;
+      return ok(await sb.from('mg_letters').insert(row).select(LCOLS).single());
     },
+    async letterInk(id) { return ok(await sb.from('mg_letters').select('ink').eq('id', id).single()).ink; },
+    async cancelLetter(id) { return ok(await sb.rpc('mg_cancel_letter', { p_id: id })); },
+    async garden() { return ok(await sb.from('mg_gardens').select('data').eq('user_id', me.id).maybeSingle())?.data || {}; },
+    async saveGarden(data) { ok(await sb.from('mg_gardens').upsert({ user_id: me.id, data, updated_at: new Date().toISOString() })); },
+    async album() { return ok(await sb.from('mg_album').select('letter_id,note,created_at').order('created_at', { ascending: false })); },
+    async albumAdd(letterId, note) { return ok(await sb.from('mg_album').upsert({ owner_id: me.id, letter_id: letterId, note: note || null }).select('letter_id,note,created_at').single()); },
+    async albumRemove(letterId) { ok(await sb.from('mg_album').delete().eq('owner_id', me.id).eq('letter_id', letterId)); },
     async markLetterRead(id) { ok(await sb.rpc('mg_mark_letter_read', { p_id: id })); },
     async hideLetter(id) { ok(await sb.rpc('mg_hide_letter', { p_id: id })); },
     async conversations() { return ok(await sb.rpc('mg_conversations')); },
@@ -65,6 +74,8 @@ export async function createSupabaseApi() {
       const db = sb.channel('mg-db-' + me.id)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_letters', filter: `recipient_id=eq.${me.id}` }, p => h.letter?.(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_letters', filter: `sender_id=eq.${me.id}` }, p => h.letterUpdate?.(p.new))
+        // 예약 편지는 도착 시각에 delivered 가 바뀌며(UPDATE) 받는 사람에게 처음 보인다
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_letters', filter: `recipient_id=eq.${me.id}` }, p => h.letterArrive?.(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_messages', filter: `recipient_id=eq.${me.id}` }, p => h.message?.(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.message?.(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.messageUpdate?.(p.new))
@@ -103,6 +114,10 @@ export function createDemoApi() {
     { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active' },
     { id: 'u4', display_name: '지우', bio: '', status: 'active' },
   ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), ...p }));
+  // 데모용 손글씨: 하트와 물결
+  const heartPts = []; for (let a = 0; a <= Math.PI * 2 + .01; a += .12) { const x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a); heartPts.push(Math.round(300 + x * 6), Math.round(170 - y * 6)); }
+  const wave = []; for (let x = 120; x <= 480; x += 12) wave.push(x, Math.round(320 + Math.sin(x / 22) * 12));
+  const demoInk = { v: 1, w: 600, h: 400, s: [{ c: '#e77fa6', w: 6, p: heartPts }, { c: '#6f9be8', w: 4, p: wave }] };
   let letters = [
     { id: 'l1', sender_id: 'u1', recipient_id: 'me', kind: 'letter', style: 'blossom', body: '올 한 해 정말 고마웠어!\n힘들 때마다 옆에 있어줘서 든든했어. 내년에도 같이 웃자', created_at: t(40), read_at: null },
     { id: 'l2', sender_id: 'u3', recipient_id: 'me', kind: 'flower', style: 'tulip', body: '네 생각나서 튤립 한 송이', created_at: t(300), read_at: t(200) },
@@ -113,7 +128,16 @@ export function createDemoApi() {
     { id: 'l7', sender_id: 'me', recipient_id: 'u2', kind: 'letter', style: 'night', body: '2026년도 수고 많았어. 내년엔 같이 눈썰매 타러 가자!', created_at: t(100), read_at: null },
     { id: 'l8', sender_id: 'u3', recipient_id: 'me', kind: 'heart', style: 'snow', body: '늘 고마워', created_at: t(3000), read_at: t(2900) },
     { id: 'l9', sender_id: 'u4', recipient_id: 'me', kind: 'flower', style: 'rose', body: null, created_at: t(3500), read_at: t(3400) },
-  ];
+    { id: 'l11', sender_id: 'u3', recipient_id: 'me', kind: 'letter', style: 'mint', body: null, ink: demoInk, created_at: t(700), read_at: t(650) },
+    { id: 'l12', sender_id: 'u2', recipient_id: 'me', kind: 'flower', style: 'camellia', body: '한겨울의 동백', created_at: t(5000), read_at: t(4900) },
+    { id: 'l13', sender_id: 'me', recipient_id: 'u1', kind: 'letter', style: 'snow', body: '새해 첫 편지! 2027년에도 잘 부탁해', created_at: t(20), read_at: null, deliver_at: new Date(new Date().getFullYear() + 1, 0, 1).toISOString(), delivered: false },
+    // 잠시 뒤 도착하는 예약 편지 (도착 전에는 받는 사람에게 보이지 않음)
+    { id: 'l10', sender_id: 'u1', recipient_id: 'me', kind: 'letter', style: 'lavender', body: '예약해 둔 편지가 도착했어!\n이 편지는 미리 써 두고 지금 이 시간에 맞춰 보냈어. 올해의 마지막 겨울도 따뜻하게 보내', created_at: t(600), read_at: null, deliver_at: new Date(now + 25000).toISOString(), delivered: false },
+  ].map(l => ({ deliver_at: l.created_at, delivered: true, ink: null, ...l }));
+  const visible = l => !(l.recipient_id === 'me' && !l.delivered);
+  const lite = l => ({ ...l, ink: undefined, ink_v: l.ink ? 1 : null });
+  let gardenData = {};
+  let album = [{ letter_id: 'l2', note: '하린이가 준 첫 꽃', created_at: t(190) }, { letter_id: 'l1', note: null, created_at: t(30) }];
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
     { id: 'm2', sender_id: 'u1', recipient_id: 'me', body: '연말에 다 같이 모이자!', created_at: t(37), read_at: null },
@@ -136,13 +160,23 @@ export function createDemoApi() {
     async updateProfile(p) { Object.assign(people[0], p); return people[0]; },
     async touch() {},
     async profiles() { return wait(people.slice()); },
-    async letters() { return wait(letters.filter(l => !l.hidden).slice()); },
+    async letters() { return wait(letters.filter(visible).map(lite)); },
     async sendLetter(l) {
-      const r = { id: 'l' + id++, sender_id: 'me', recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style, created_at: new Date().toISOString(), read_at: null };
+      const nowIso = new Date().toISOString();
+      const later = l.deliverAt && new Date(l.deliverAt) > Date.now() + 5000;
+      const r = { id: 'l' + id++, sender_id: 'me', recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style, ink: l.ink || null, created_at: nowIso, read_at: null, deliver_at: later ? l.deliverAt : nowIso, delivered: !later };
       letters.unshift(r);
-      setTimeout(() => { const n = { id: 'l' + id++, sender_id: l.to, recipient_id: 'me', kind: 'heart', style: 'snow', body: '고마워!', created_at: new Date().toISOString(), read_at: null }; letters.unshift(n); h.letter?.(n); }, 3500);
-      return wait(r);
+      if (later) return wait(lite(r));
+      setTimeout(() => { const at = new Date().toISOString(); const n = { id: 'l' + id++, sender_id: l.to, recipient_id: 'me', kind: 'heart', style: 'snow', body: '고마워!', created_at: at, deliver_at: at, delivered: true, read_at: null }; letters.unshift(n); h.letter?.(lite(n)); }, 3500);
+      return wait(lite(r));
     },
+    async letterInk(i) { return wait(letters.find(x => x.id === i)?.ink || null); },
+    async cancelLetter(i) { const n = letters.length; letters = letters.filter(x => !(x.id === i && !x.delivered)); return letters.length < n; },
+    async garden() { return wait(JSON.parse(JSON.stringify(gardenData))); },
+    async saveGarden(d) { gardenData = JSON.parse(JSON.stringify(d)); return wait(null, 200); },
+    async album() { return wait(album.slice()); },
+    async albumAdd(letterId, note) { album = album.filter(a => a.letter_id !== letterId); const a = { letter_id: letterId, note: note || null, created_at: new Date().toISOString() }; album.unshift(a); return wait(a); },
+    async albumRemove(letterId) { album = album.filter(a => a.letter_id !== letterId); },
     async markLetterRead(i) { const l = letters.find(x => x.id === i); if (l) l.read_at ||= new Date().toISOString(); },
     async hideLetter(i) { letters = letters.filter(x => x.id !== i); },
     async conversations() {
@@ -175,6 +209,8 @@ export function createDemoApi() {
     async live(handlers) {
       h = handlers;
       setTimeout(() => h.presence?.(new Set(['me', 'u1', 'u3'])), 300);
+      // 예약 편지 배달 흉내 (서버에서는 매분 pg_cron 이 배달)
+      setInterval(() => letters.forEach(l => { if (!l.delivered && new Date(l.deliver_at) <= Date.now()) { l.delivered = true; (l.recipient_id === 'me' ? h.letterArrive : h.letterUpdate)?.(lite(l)); } }), 1000);
       return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to }), 1500); }, stop() {} };
     },
     room(partner, onTyping) {

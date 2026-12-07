@@ -9,7 +9,14 @@ def strip_module(src):
     src = re.sub(r"^import [^;]+;\s*$", '', src, flags=re.M)   # 모듈 import 제거
     return re.sub(r"^export ", '', src, flags=re.M)             # export 키워드 제거
 
-js = '\n'.join(strip_module(read(n)) for n in ['config.js', 'icons.js', 'privacy.js', 'protect.js', 'api.js', 'app.js'])
+MODULES = ['config.js', 'icons.js', 'flowers.js', 'ink.js', 'weather.js', 'privacy.js', 'protect.js', 'api.js', 'app.js']
+# 한 스코프로 합치므로 모듈 최상위 이름이 겹치면 안 된다
+seen = {}
+for n in MODULES:
+    for name in re.findall(r"^(?:export )?(?:async )?(?:const|let|function|class) ([A-Za-z_$][\w$]*)", read(n), flags=re.M):
+        assert name not in seen, f'최상위 이름 {name} 이(가) {seen.get(name)} 와 {n} 에 모두 있음'
+        seen[name] = n
+js = '\n'.join(strip_module(read(n)) for n in MODULES)
 vendor = read('vendor/supabase-2.120.0.js')
 for name, code in [('app', js), ('vendor', vendor)]:
     assert '</script' not in code.lower(), name + ' 에 </script 가 있어 인라인할 수 없음'

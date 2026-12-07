@@ -4,11 +4,12 @@
 export function enableCopyProtection(onBlocked) {
   const editable = t => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable="true"]');
   const block = e => { if (editable(e.target)) return; e.preventDefault(); onBlocked?.(); };
+  // 끌기·선택 시작은 조용히 막는다 (손글씨·정원 꾸미기에서 끌 때 안내가 뜨지 않도록)
+  const quiet = e => { if (!editable(e.target)) e.preventDefault(); };
 
   document.documentElement.classList.add('no-copy');
-  for (const ev of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart']) {
-    document.addEventListener(ev, block, { capture: true });
-  }
+  for (const ev of ['copy', 'cut', 'contextmenu']) document.addEventListener(ev, block, { capture: true });
+  for (const ev of ['selectstart', 'dragstart']) document.addEventListener(ev, quiet, { capture: true });
   document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;

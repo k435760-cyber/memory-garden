@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p _site/vendor
           cp index.html privacy.html styles.css \
-             app.js api.js config.js icons.js privacy.js protect.js _site/
+             *.js _site/
           cp vendor/supabase-2.120.0.js vendor/supabase-LICENSE _site/vendor/
           touch _site/.nojekyll
           # 파일 하나짜리 버전도 함께 배포 (/single.html)
