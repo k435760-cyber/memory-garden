@@ -71,7 +71,7 @@ const S = {
   write: { to: null, kind: 'letter', style: 'snow', body: '', mode: 'type', ink: null, when: 'now', at: '' },
   garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
   settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
-  chat: { partner: null, group: null, msgs: [], members: [], room: null, typers: new Map(), sentTyping: 0 },
+  chat: { partner: null, group: null, msgs: [], members: [], room: null, typers: new Map(), sentTyping: 0, reply: null, tags: new Map() },
   couples: [], blocked: new Set(), groups: [],
   social: { follows: [], close: new Set() }, friendMode: 'all', gb: [], inviteCode: null, invited: 0,
   live: null, started: false,
@@ -1477,10 +1477,12 @@ function renderChat() {
             <button type="button" data-attach="link"><span class="tint-mint">${ic('link', 22)}</span>링크</button>
           </div>
           ${blocked ? `<div class="blocked-bar">${ic('ban', 18)}<span>차단한 친구예요. 서로 메시지와 편지를 보낼 수 없어요.</span><button type="button" class="btn ghost sm" id="unblockBar">차단 해제</button></div>` : ''}
+          <div class="mention-pop" id="mentionPop" role="listbox" aria-label="태그할 친구" hidden></div>
+          <div class="reply-bar" id="replyBar" hidden></div>
           <form class="composer" id="composer" ${blocked ? 'hidden' : ''}>
             <button type="button" class="quick plus" id="attach" title="사진·파일·링크 보내기" aria-label="사진·파일·링크 보내기" aria-haspopup="true" ${can ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
             ${g ? '' : `<button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>`}
-            <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${can ? '메시지를 입력하세요' : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${can ? '' : 'disabled'}></textarea>
+            <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${can ? (g ? '메시지 (@로 태그)' : '메시지를 입력하세요') : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${can ? '' : 'disabled'}></textarea>
             <button class="send" id="sendBtn" disabled>전송</button>
           </form>` : `<div class="room-empty"><div><div class="big-ic">${ic('chat', 44)}</div>대화를 골라 주세요</div></div>`}
       </section>
@@ -1529,19 +1531,34 @@ function renderChat() {
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(120, input.scrollHeight) + 'px'; send.disabled = !input.value.trim(); };
   input.addEventListener('input', () => {
     grow();
+    if (g) drawMention(input);
     const now = Date.now();
     if (input.value && now - S.chat.sentTyping > 2000) { S.chat.room?.typing(true); S.chat.sentTyping = now; }
     if (!input.value) { S.chat.room?.typing(false); S.chat.sentTyping = 0; }
   });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer', el).requestSubmit(); } });
+  input.addEventListener('keydown', e => {
+    if (g && mentionKey(e, input)) return;
+    if (e.key === 'Escape' && S.chat.reply) return setReply(null);
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer', el).requestSubmit(); }
+  });
+  input.addEventListener('click', () => g && drawMention(input));
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hideMention(); }, 150));
   $('#composer', el).addEventListener('submit', e => {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
+    const links = {};
+    if (S.chat.reply) links.reply_to = S.chat.reply.id;
+    if (g) {
+      const ids = [...S.chat.tags].filter(([n]) => text.includes('@' + n)).map(([, id]) => id);
+      if (ids.length) links.mentions = [...new Set(ids)];
+    }
+    S.chat.tags.clear(); setReply(null); hideMention();
     input.value = ''; grow(); input.focus();
     S.chat.room?.typing(false); S.chat.sentTyping = 0;
-    sendText(dest, text);
+    sendText(dest, text, links);
   });
+  drawReplyBar();
   box.addEventListener('scroll', () => { if (nearBottom(box)) $('#jump', el).hidden = true; });
   $('#jump', el).addEventListener('click', () => { box.scrollTop = box.scrollHeight; });
   drawMsgs(true);
@@ -1560,7 +1577,7 @@ function convListHTML() {
         const last = !sys && isBlocked(g.last_from) ? '차단한 친구의 메시지' : g.last_body || '';
         return `<button class="conv ${'g:' + g.id === cur ? 'on' : ''}" data-group="${esc(g.id)}">${groupAvatar(g)}
           <span class="meta"><span class="name"><span>${esc(groupName(g))} <small class="g-n">${g.members.length}</small></span><time>${convTime(g.last_at)}</time></span>
-          <span class="last"><span>${esc(who + last)}</span>${g.unread ? `<b class="unread">${g.unread}</b>` : ''}</span></span></button>`;
+          <span class="last"><span>${g.mentioned ? '<b class="at-tag">@나</b> ' : ''}${esc(who + last)}</span>${g.unread ? `<b class="unread">${g.unread}</b>` : ''}</span></span></button>`;
       }
       const q = person(c.partner_id);
       return `<button class="conv ${c.partner_id === cur ? 'on' : ''}" data-partner="${esc(c.partner_id)}">${avatar(q)}
@@ -1705,7 +1722,7 @@ async function deliver(dest, draft, prep, what) {
     ...(dest.group ? { group_id: dest.group, kind: 'msg' } : { recipient_id: dest.to }) };
   if (roomKey() === destKey(dest)) { S.chat.msgs.push(tmp); drawMsgs(true); }
   try {
-    const extra = prep ? await prep(tmp) : {};
+    const extra = { ...(prep ? await prep(tmp) : {}), ...(tmp.reply_to ? { reply_to: tmp.reply_to } : {}), ...(tmp.mentions?.length ? { mentions: tmp.mentions } : {}) };
     const row = await postMsg(dest, tmp.body, extra);
     seenMsgs.add(row.id);
     const i = S.chat.msgs.indexOf(tmp);
@@ -1716,7 +1733,7 @@ async function deliver(dest, draft, prep, what) {
     toast(`${what} 보내지 못했어요: ` + esc(sendErr(ex)), 'alert');
   }
 }
-const sendText = (dest, text) => deliver(dest, { body: text }, null, '메시지를');
+const sendText = (dest, text, links = {}) => deliver(dest, { body: text, ...links }, null, '메시지를');
 async function sendPhoto(dest, file) {
   let shot;
   try { shot = await shrinkPhoto(file); } catch (ex) { return toast(esc(ex.message || ex), 'alert'); }
@@ -1779,14 +1796,17 @@ function drawMsgs(forceBottom = false, anchor = null) {
     const last = !next || next.kind === 'system' || next.sender_id !== m.sender_id || clock(next.created_at) !== clock(m.created_at);
     const hide = group && !mine && isBlocked(m.sender_id);
     const img = m.image_path || m.image_local, file = !img && m.file_name;
+    const text = m.body ? tagHTML(linkify(m.body), m) : '';
     const inner = hide ? '<span class="muted">차단한 친구의 메시지예요</span>'
-      : img ? photoHTML(m) + (m.body ? `<div class="cap">${linkify(m.body)}</div>` : '')
-      : file ? fileHTML(m) + (m.body ? `<div class="cap">${linkify(m.body)}</div>` : '')
-      : linkify(m.body) + linkCard(m.body);
-    html += `<div class="row ${mine ? 'mine' : ''} ${cont ? 'cont' : ''}">
+      : (m.reply_to ? quoteHTML(m) : '') + (img ? photoHTML(m) + (text ? `<div class="cap">${text}</div>` : '')
+      : file ? fileHTML(m) + (text ? `<div class="cap">${text}</div>` : '')
+      : text + linkCard(m.body));
+    const real = !hide && !m.pending && !m.failed && !String(m.id).startsWith('tmp');
+    const tagged = !mine && m.mentions?.includes(S.me.id);
+    html += `<div class="row ${mine ? 'mine' : ''} ${cont ? 'cont' : ''}" data-mid="${esc(m.id)}">
       ${mine ? '' : cont ? '<span class="spacer"></span>' : avatar(who)}
       <div class="col">${!mine && !cont ? `<span class="nick">${esc(who.display_name)}</span>` : ''}
-        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}${hide ? '' : img ? ' photo' : file ? ' file' : ''}">${inner}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div><span class="tick" data-tick="${esc(m.id)}" data-last="${last ? '1' : ''}">${tickInner(m, last)}</span></div>
+        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}${hide ? '' : img ? ' photo' : file ? ' file' : ''}${m.reply_to && !hide ? ' has-quote' : ''}${tagged ? ' tagged' : ''}" ${real ? `data-m="${esc(m.id)}"` : ''}>${inner}${mine && real ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${real ? `<button type="button" class="rp-btn" data-rp="${esc(m.id)}" title="답장" aria-label="답장">${ic('reply', 15)}</button>` : ''}<span class="tick" data-tick="${esc(m.id)}" data-last="${last ? '1' : ''}">${tickInner(m, last)}</span></div>
       </div></div>`;
     prev = m;
   });
@@ -1795,20 +1815,25 @@ function drawMsgs(forceBottom = false, anchor = null) {
       : `<div class="older end">${ic('snowflake', 13)} 대화의 시작이에요</div>`) + html;
   else html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${group ? '단톡방에 첫 인사를 건네 보세요' : `${esc(person(S.chat.partner).display_name)}님에게 첫 인사를 건네 보세요`}</div></div>`;
   box.innerHTML = html;
-  $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
-    if (!(await ask({ title: '이 메시지를 삭제할까요?', text: group ? '단톡방의 모든 친구 화면에서 사라져요.' : '상대방 화면에서도 사라져요.', icon: 'trash', ok: '삭제', danger: true }))) return;
-    const id = b.dataset.del, m = S.chat.msgs.find(x => x.id === id);
-    try {
-      await (m?.group_id ? api.deleteGroupMessage(id) : api.deleteMessage(id));
-      const f = m?.image_path || m?.file_path;
-      if (f) api.removeChatFile(f).catch(() => {});
-      removeMsg(id);
-    } catch { toast('삭제하지 못했어요', 'alert'); }
-  }));
+  const msgById = id => S.chat.msgs.find(x => x.id === id);
+  $$('[data-del]', box).forEach(b => b.addEventListener('click', e => { e.stopPropagation(); deleteMsg(msgById(b.dataset.del)); }));
+  $$('[data-rp]', box).forEach(b => b.addEventListener('click', () => setReply(msgById(b.dataset.rp))));
+  $$('[data-jump]', box).forEach(b => b.addEventListener('click', e => { e.stopPropagation(); jumpTo(b.dataset.jump); }));
+  // 말풍선을 길게 누르거나(휴대폰) 오른쪽 클릭하면 답장·복사·삭제
+  $$('[data-m]', box).forEach(bub => {
+    const m = msgById(bub.dataset.m); if (!m) return;
+    let t = null, x0 = 0, y0 = 0;
+    const stop = () => clearTimeout(t);
+    bub.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') return; x0 = e.clientX; y0 = e.clientY; t = setTimeout(() => { swallowClick(); msgMenu(m); }, 480); });
+    bub.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(k => bub.addEventListener(k, stop));
+    bub.addEventListener('contextmenu', e => { e.preventDefault(); stop(); msgMenu(m); });
+  });
+  loadQuotes();
   S.chat.msgs.forEach(m => seenMsgs.add(m.id));
   box.dataset.stick = stick ? '1' : '';
   loadPhotos(box);
-  $$('[data-photo]', box).forEach(b => b.addEventListener('click', () => { const img = $('img', b); if (img?.src) openModal(`<div class="photo-view"><img src="${esc(img.src)}" alt="보낸 사진"></div>`, { wide: true }); }));
+  $$('[data-photo]', box).forEach(b => b.addEventListener('click', () => { if (Date.now() - menuAt < 700) return; const img = $('img', b); if (img?.src) openModal(`<div class="photo-view"><img src="${esc(img.src)}" alt="보낸 사진"></div>`, { wide: true }); }));
   $$('[data-dl]', box).forEach(b => b.addEventListener('click', () => openChatFile(b.dataset.dl, b.dataset.name)));
   $$('[data-play]', box).forEach(b => b.addEventListener('click', async () => {
     const url = await openChatFile(b.dataset.path, b.dataset.name, true);
@@ -1821,6 +1846,124 @@ function drawMsgs(forceBottom = false, anchor = null) {
   if (anchor) box.scrollTop = box.scrollHeight - anchor.h + anchor.top;
   else if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if ($('#jump')) $('#jump').hidden = false; }
+}
+/* 답장 · 태그 */
+const quoteCache = new Map(); // 화면에 없는 원래 메시지: id → 메시지, 지워졌거나 볼 수 없으면 null
+const quoteOf = id => S.chat.msgs.find(m => m.id === id) || quoteCache.get(id);
+const whoName = id => id === S.me.id ? '나' : person(id).display_name;
+function quoteHTML(m) {
+  const q = quoteOf(m.reply_to);
+  if (q === undefined) return `<span class="quote"><span>불러오는 중…</span></span>`;
+  if (!q) return `<span class="quote gone"><span>삭제된 메시지예요</span></span>`;
+  const hid = q.sender_id !== S.me.id && isBlocked(q.sender_id);
+  return `<button type="button" class="quote" data-jump="${esc(q.id)}" aria-label="원래 메시지로 가기"><b>${esc(whoName(q.sender_id))}</b><span>${esc(hid ? '차단한 친구의 메시지' : previewOf(q))}</span></button>`;
+}
+async function loadQuotes() {
+  const need = [...new Set(S.chat.msgs.map(m => m.reply_to).filter(id => id && quoteOf(id) === undefined))];
+  if (!need.length) return;
+  const key = roomKey();
+  try {
+    const rows = await api.messagesByIds(!!S.chat.group, need);
+    need.forEach(id => quoteCache.set(id, rows.find(r => r.id === id) || null));
+    if (roomKey() === key) drawMsgs();
+  } catch { /* 다음에 다시 */ }
+}
+function jumpTo(id) {
+  const row = $(`#msgs [data-mid="${CSS.escape(id)}"]`);
+  if (!row) return toast('이전 대화에 있는 메시지예요. 위로 올려 더 불러와 주세요', 'info');
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+}
+// 태그된 이름(@이름)을 강조한다. 링크 같은 태그 안은 건드리지 않는다
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function tagHTML(html, m) {
+  const names = [...new Set((m.mentions || []).map(id => person(id).display_name).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!names.length) return html;
+  const re = new RegExp(names.map(n => reEsc(esc('@' + n))).join('|'), 'g');
+  return html.split(/(<[^>]+>)/).map(seg => seg.startsWith('<') ? seg : seg.replace(re, t => `<span class="at">${t}</span>`)).join('');
+}
+function setReply(m) {
+  S.chat.reply = m || null;
+  drawReplyBar();
+  if (m) $('#msgInput')?.focus();
+}
+function drawReplyBar() {
+  const bar = $('#replyBar'); if (!bar) return;
+  const m = S.chat.reply;
+  bar.hidden = !m;
+  if (!m) return;
+  bar.innerHTML = `${ic('reply', 16)}<span><b>${esc(m.sender_id === S.me.id ? '나에게' : person(m.sender_id).display_name + '님에게')} 답장</b><small>${esc(previewOf(m))}</small></span><button type="button" class="pick-x" aria-label="답장 취소">${ic('x', 15)}</button>`;
+  $('button', bar).addEventListener('click', () => setReply(null));
+}
+let menuAt = 0;
+// 길게 누른 뒤 손을 뗄 때 생기는 클릭 한 번은 버린다 (막 열린 메뉴가 바로 닫히지 않게)
+function swallowClick() {
+  const until = Date.now() + 900;
+  document.addEventListener('click', function sw(e) {
+    document.removeEventListener('click', sw, true);
+    if (Date.now() < until) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+}
+async function msgMenu(m) {
+  if (Date.now() - menuAt < 700) return; // 길게 누르기와 오른쪽 클릭이 겹칠 때 한 번만
+  menuAt = Date.now();
+  navigator.vibrate?.(8);
+  const v = await pick({ title: '메시지', icon: 'chat', options: [
+    { v: 'reply', label: '답장', html: menuIc('reply') },
+    ...(m.body ? [{ v: 'copy', label: '내용 복사', html: menuIc('copy') }] : []),
+    ...(m.sender_id === S.me.id ? [{ v: 'del', label: '삭제', html: menuIc('trash', '#d6456e') }] : []),
+  ] });
+  menuAt = Date.now();
+  if (v === 'reply') setReply(m);
+  else if (v === 'copy') navigator.clipboard?.writeText(m.body).then(() => toast('복사했어요', 'check'), () => toast('복사하지 못했어요', 'alert'));
+  else if (v === 'del') deleteMsg(m);
+}
+async function deleteMsg(m) {
+  if (!m) return;
+  if (!(await ask({ title: '이 메시지를 삭제할까요?', text: m.group_id ? '단톡방의 모든 친구 화면에서 사라져요.' : '상대방 화면에서도 사라져요.', icon: 'trash', ok: '삭제', danger: true }))) return;
+  try {
+    await (m.group_id ? api.deleteGroupMessage(m.id) : api.deleteMessage(m.id));
+    const f = m.image_path || m.file_path;
+    if (f) api.removeChatFile(f).catch(() => {});
+    if (S.chat.reply?.id === m.id) setReply(null);
+    removeMsg(m.id);
+  } catch { toast('삭제하지 못했어요', 'alert'); }
+}
+// @ 를 치면 단톡방 친구 목록을 띄운다
+let mention = null; // { start, list, i }
+function hideMention() { mention = null; const p = $('#mentionPop'); if (p) p.hidden = true; }
+function drawMention(input) {
+  const upto = input.value.slice(0, input.selectionStart);
+  const mm = /(^|\s)@([^\s@]{0,20})$/.exec(upto);
+  const g = groupOf(S.chat.group);
+  if (!mm || !g) return hideMention();
+  const q = mm[2].toLowerCase();
+  const list = groupMembers(g).filter(id => !isBlocked(id) && person(id).display_name.toLowerCase().includes(q)).slice(0, 6);
+  if (!list.length) return hideMention();
+  mention = { start: upto.length - mm[2].length - 1, list, i: Math.min(mention?.i || 0, list.length - 1) };
+  const pop = $('#mentionPop');
+  pop.innerHTML = list.map((id, i) => `<button type="button" role="option" class="${i === mention.i ? 'on' : ''}" aria-selected="${i === mention.i}" data-tag="${esc(id)}">${avatar(person(id))}<span>${esc(person(id).display_name)}</span></button>`).join('');
+  pop.hidden = false;
+  $$('[data-tag]', pop).forEach(b => b.addEventListener('mousedown', e => { e.preventDefault(); pickMention(input, b.dataset.tag); }));
+}
+function pickMention(input, id) {
+  if (!mention) return;
+  const name = person(id).display_name, caret = input.selectionStart;
+  const before = input.value.slice(0, mention.start) + '@' + name + ' ';
+  input.value = before + input.value.slice(caret);
+  input.setSelectionRange(before.length, before.length);
+  S.chat.tags.set(name, id);
+  hideMention();
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+}
+function mentionKey(e, input) {
+  if (!mention || $('#mentionPop')?.hidden) return false;
+  const n = mention.list.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mention.i = (mention.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; drawMention(input); return true; }
+  if ((e.key === 'Enter' && !e.isComposing) || e.key === 'Tab') { e.preventDefault(); pickMention(input, mention.list[mention.i]); return true; }
+  if (e.key === 'Escape') { e.preventDefault(); hideMention(); return true; }
+  return false;
 }
 const fetchMsgs = (d, before) => d.group ? api.groupMessages(d.group, before) : api.messagesWith(d.to, before);
 async function loadOlder() {
@@ -1889,7 +2032,7 @@ function drawTyping() {
 function closeRoom() {
   S.chat.room?.close();
   S.chat.typers.forEach(clearTimeout);
-  Object.assign(S.chat, { room: null, partner: null, group: null, msgs: [], members: [], typers: new Map() });
+  Object.assign(S.chat, { room: null, partner: null, group: null, msgs: [], members: [], typers: new Map(), reply: null, tags: new Map() });
 }
 // 단톡방에서 다른 친구가 읽으면 숫자를 줄인다
 function onGroupRead(from, at) {
@@ -1903,9 +2046,9 @@ async function markRoomRead() {
     const newest = S.chat.msgs.filter(m => m.sender_id !== S.me.id && !String(m.id).startsWith('tmp')).at(-1);
     if (!g?.unread && (!newest || !mine || new Date(mine.last_read_at) >= new Date(newest.created_at))) return;
     const at = new Date().toISOString();
-    if (g) g.unread = 0;
+    if (g) { g.unread = 0; g.mentioned = false; }
     if (mine) mine.last_read_at = at;
-    renderBadges(); $$('.conv.on .unread').forEach(u => u.remove()); refreshTicks();
+    renderBadges(); $$('.conv.on .unread, .conv.on .at-tag').forEach(u => u.remove()); refreshTicks();
     try { await api.readGroup(gid); S.chat.room?.read(at); } catch { /* 다음에 다시 */ }
     return;
   }
@@ -1922,7 +2065,7 @@ function upsertRoom(m, incomingUnread = false) {
   if (m.group_id) {
     const g = groupOf(m.group_id); if (!g) return;
     if (fresh(g)) Object.assign(g, { last_body: previewOf(m), last_at: m.created_at, last_from: m.sender_id, last_kind: m.kind || 'msg' });
-    if (incomingUnread) g.unread = (g.unread || 0) + 1;
+    if (incomingUnread) { g.unread = (g.unread || 0) + 1; if (m.mentions?.includes(S.me.id)) g.mentioned = true; }
     return;
   }
   const partner = m.sender_id === S.me.id ? m.recipient_id : m.sender_id;
@@ -2576,10 +2719,11 @@ async function goLive() {
         if (!S.people.has(m.sender_id)) refreshPeople();
         if (visible) markRoomRead();
         else {
-          const g = groupOf(m.group_id), name = person(m.sender_id).display_name;
+          const g = groupOf(m.group_id), name = person(m.sender_id).display_name, gn = g ? groupName(g) : '단톡방';
+          const tagged = m.mentions?.includes(S.me.id);
           chime();
-          notify(g ? groupName(g) : '단톡방', `${name}: ${previewOf(m).slice(0, 100)}`, { t: 'group', id: m.group_id }, 'group-' + m.group_id);
-          toast(`<b>${esc(g ? groupName(g) : '단톡방')}</b><br>${esc(name)}: ${esc(previewOf(m).slice(0, 60))}`, 'users', () => openGroup(m.group_id));
+          notify(tagged ? `${gn} · ${name}님이 나를 태그했어요` : gn, `${name}: ${previewOf(m).slice(0, 100)}`, { t: 'group', id: m.group_id }, 'group-' + m.group_id);
+          toast(`<b>${esc(gn)}</b>${tagged ? ' · <b>@나</b>' : ''}<br>${esc(name)}: ${esc(previewOf(m).slice(0, 60))}`, tagged ? 'bell' : 'users', () => openGroup(m.group_id));
         }
       }
       if (S.tab === 'chat') renderChatListOnly(); else renderBadges();

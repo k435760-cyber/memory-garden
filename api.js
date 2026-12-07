@@ -169,6 +169,8 @@ export async function createSupabaseApi() {
       return ok(await sb.from('mg_group_messages').insert({ group_id: g, sender_id: me.id, body: body || '', ...extra }).select().single());
     },
     async deleteGroupMessage(i) { ok(await sb.from('mg_group_messages').delete().eq('id', i)); },
+    // 답장 인용용: 화면에 없는 원래 메시지 (볼 수 있는 것만 돌아온다)
+    async messagesByIds(group, ids) { return ok(await sb.from(group ? 'mg_group_messages' : 'mg_messages').select('*').in('id', ids)); },
     async createGroup(name, ids) { return ok(await sb.rpc('mg_group_create', { p_name: name || null, p_members: ids })); },
     async inviteGroup(g, ids) { ok(await sb.rpc('mg_group_invite', { p_group: g, p_members: ids })); },
     async renameGroup(g, name) { ok(await sb.rpc('mg_group_rename', { p_group: g, p_name: name })); },
@@ -289,7 +291,8 @@ export function createDemoApi() {
     { id: 'gm1', group_id: 'g1', sender_id: 'me', kind: 'system', body: '눈사람 하나님이 도현님, 서윤님, 하린님을 초대했어요', created_at: t(3000) },
     { id: 'gm2', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '31일에 다 같이 모이는 거 맞지?', created_at: t(70) },
     { id: 'gm3', group_id: 'g1', sender_id: 'u3', kind: 'msg', body: '', file_path: 'demo-file', file_name: '연말 모임 장소 후보.hwp', file_size: 48230, created_at: t(55) },
-    { id: 'gm4', group_id: 'g1', sender_id: 'u1', kind: 'msg', body: '나 케이크 사 갈게!', created_at: t(12) },
+    { id: 'gm4', group_id: 'g1', sender_id: 'u1', kind: 'msg', body: '나 케이크 사 갈게! @눈사람 하나 너는 뭐 가져올 거야?', mentions: ['me'], created_at: t(12) },
+    { id: 'gm6', group_id: 'g1', sender_id: 'u3', kind: 'msg', body: '응 맞아! 7시에 보자', reply_to: 'gm2', created_at: t(11) },
     { id: 'gm5', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '', file_path: 'demo-song', file_name: '캐럴 메들리.mp3', file_size: 3482112, created_at: t(10) },
   ];
   const groupHooks = {};
@@ -481,14 +484,16 @@ export function createDemoApi() {
         const mine = gmsgs.filter(m => m.group_id === g.id), last = mine.at(-1), me = g.members.find(x => x.user_id === 'me');
         return { id: g.id, name: g.name, members: g.members.map(x => x.user_id), last_body: last ? (last.body || (last.image_path ? '사진' : '파일: ' + last.file_name)) : null,
           last_at: last?.created_at || me.joined_at, last_from: last?.sender_id || null, last_kind: last?.kind || null,
-          unread: mine.filter(m => m.kind === 'msg' && m.sender_id !== 'me' && m.created_at > me.last_read_at).length };
+          unread: mine.filter(m => m.kind === 'msg' && m.sender_id !== 'me' && m.created_at > me.last_read_at).length,
+          mentioned: mine.some(m => m.kind === 'msg' && m.mentions?.includes('me') && m.created_at > me.last_read_at) };
       }));
     },
     async groupMembers(g) { return wait(groups.find(x => x.id === g)?.members.map(x => ({ ...x })) || []); },
     async groupMessages(g, before) { return wait(gmsgs.filter(m => m.group_id === g && (!before || m.created_at < before)).slice(-60)); },
     async sendGroupMessage(g, body, extra) {
       const gr = groups.find(x => x.id === g);
-      const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'msg', body: body || '', created_at: new Date().toISOString(), ...extra };
+      const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'msg', body: body || '', created_at: new Date().toISOString(), ...extra,
+        mentions: (extra?.mentions || []).filter(u => u !== 'me' && gr.members.some(x => x.user_id === u)) };
       gmsgs.push(m);
       setTimeout(() => h.groupMessage?.(m), 30);
       // 데모: 친구들이 차례로 읽고, 한 명이 답한다
@@ -502,6 +507,7 @@ export function createDemoApi() {
       return m;
     },
     async deleteGroupMessage(i) { gmsgs = gmsgs.filter(x => x.id !== i); h.messageDelete?.({ id: i }); },
+    async messagesByIds(group, ids) { return wait((group ? gmsgs : msgs).filter(m => ids.includes(m.id))); },
     async createGroup(name, ids) {
       if (ids.length < 2) throw new Error('나를 빼고 2명 이상 골라 주세요');
       const at = new Date().toISOString(), g = { id: 'g' + id++, name: name || null, members: ['me', ...ids].map(u => ({ user_id: u, joined_at: at, last_read_at: at })) };
