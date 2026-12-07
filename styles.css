@@ -797,3 +797,5 @@ html.nav-side .me-btn { margin-left: auto; }
 .banner.policy { display: flex; align-items: flex-start; gap: 8px; background: var(--lav); }
 .banner.policy > span { flex: 1; }
 .banner.policy .pn-x { flex: none; border: 0; background: rgba(255,255,255,.7); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
+/* 휴대폰 메뉴가 열리면 화면 전체(푸터 포함) 위로 올라오게 */
+html.sb-open .app { z-index: 46; }
