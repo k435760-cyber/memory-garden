@@ -263,6 +263,7 @@ function onboarding() {
 function setTab(tab, push = true) {
   if (!['garden', 'mailbox', 'write', 'chat', 'friends', 'album', 'book'].includes(tab)) tab = 'garden';
   if (tab !== 'garden') S.editing = null;
+  if (tab !== 'chat') document.documentElement.classList.remove('chat-full');
   S.tab = tab;
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.panel').forEach(p => p.classList.toggle('on', p.dataset.panel === tab));
@@ -748,15 +749,7 @@ function renderChat() {
   const p = S.chat.partner ? person(S.chat.partner) : null;
   el.innerHTML = `
     <div class="card chat-wrap ${p ? 'in-room' : ''}">
-      <aside class="chat-list">
-        <h3>채팅 <button class="btn sm ghost" id="newChat">＋ 새 대화</button></h3>
-        ${convs.length ? convs.map(c => {
-          const q = person(c.partner_id);
-          return `<button class="conv ${c.partner_id === S.chat.partner ? 'on' : ''}" data-partner="${esc(c.partner_id)}">${avatar(q)}
-            <span class="meta"><span class="name"><span>${esc(q.display_name)}</span><time>${convTime(c.last_at)}</time></span>
-            <span class="last"><span>${c.last_from_me ? '나: ' : ''}${esc(c.last_body)}</span>${c.unread ? `<b class="unread">${c.unread}</b>` : ''}</span></span></button>`;
-        }).join('') : '<p class="empty">아직 대화가 없어요.<br>＋ 새 대화로 시작해 보세요</p>'}
-      </aside>
+      <aside class="chat-list">${convListHTML(convs)}</aside>
       <section class="room" id="room">
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
@@ -764,6 +757,7 @@ function renderChat() {
             <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
+          <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
           <button class="jump" id="jump" hidden>↓ 새 메시지</button>
           <form class="composer" id="composer">
             <button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>
@@ -772,8 +766,8 @@ function renderChat() {
           </form>` : `<div class="room-empty"><div><div class="big-ic">${ic('chat', 44)}</div>대화를 골라 주세요</div></div>`}
       </section>
     </div>`;
-  $$('[data-partner]', el).forEach(b => b.addEventListener('click', () => openChat(b.dataset.partner)));
-  $('#newChat', el).addEventListener('click', pickFriend);
+  bindConvList(el);
+  fullChat(!!p);
   if (!p) return;
   $('#roomBack', el).addEventListener('click', () => { closeRoom(); renderChat(); });
   $$('[data-gift]', el).forEach(b => b.addEventListener('click', () => {
@@ -801,6 +795,7 @@ function renderChat() {
     try {
       const row = await api.sendMessage(p.id, text);
       const i = S.chat.msgs.indexOf(tmp);
+      seenMsgs.add(row.id);
       if (S.chat.msgs.some(m => m.id === row.id)) S.chat.msgs.splice(i, 1); else S.chat.msgs[i] = row;
       upsertConv(row); drawMsgs();
     } catch (ex) {
@@ -813,10 +808,47 @@ function renderChat() {
   drawMsgs(true);
   if (matchMedia('(min-width: 721px)').matches) input.focus();
 }
+function convListHTML(convs) {
+  return `<h3>채팅 <button class="btn sm ghost" id="newChat">＋ 새 대화</button></h3>
+    ${convs.length ? convs.map(c => {
+      const q = person(c.partner_id);
+      return `<button class="conv ${c.partner_id === S.chat.partner ? 'on' : ''}" data-partner="${esc(c.partner_id)}">${avatar(q)}
+        <span class="meta"><span class="name"><span>${esc(q.display_name)}</span><time>${convTime(c.last_at)}</time></span>
+        <span class="last"><span>${c.last_from_me ? '나: ' : ''}${esc(c.last_body)}</span>${c.unread ? `<b class="unread">${c.unread}</b>` : ''}</span></span></button>`;
+    }).join('') : '<p class="empty">아직 대화가 없어요.<br>＋ 새 대화로 시작해 보세요</p>'}`;
+}
+function bindConvList(root) {
+  $$('[data-partner]', root).forEach(b => b.addEventListener('click', () => openChat(b.dataset.partner)));
+  $('#newChat', root).addEventListener('click', pickFriend);
+}
+// 휴대폰에서 대화방을 열면 화면 전체를 쓰고 뒤 페이지는 고정한다.
+// (뒤 페이지가 같이 스크롤되면 주소창이 접혔다 펴지며 입력창이 위아래로 흔들림)
+function fullChat(on) {
+  const mobile = matchMedia('(max-width: 720px)').matches;
+  document.documentElement.classList.toggle('chat-full', on && mobile && S.tab === 'chat');
+  syncViewport();
+}
+function syncViewport() {
+  // 키보드가 올라오면 보이는 영역(visualViewport)에 맞춰 대화방 높이를 맞춘다
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : innerHeight;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+  document.documentElement.style.setProperty('--vvt', (vv ? vv.offsetTop : 0) + 'px');
+  if (document.documentElement.classList.contains('chat-full')) {
+    const box = $('#msgs');
+    if (box && box.dataset.stick === '1') box.scrollTop = box.scrollHeight;
+  }
+}
+window.visualViewport?.addEventListener('resize', syncViewport);
+window.visualViewport?.addEventListener('scroll', syncViewport);
+addEventListener('resize', () => fullChat(!!S.chat.partner));
 const nearBottom = b => b.scrollHeight - b.scrollTop - b.clientHeight < 80;
+const seenMsgs = new Set();
 function drawMsgs(forceBottom = false) {
   const box = $('#msgs'); if (!box) return;
+  drawTyping();
   const stick = forceBottom || nearBottom(box);
+  const keep = box.scrollTop;
   const p = person(S.chat.partner);
   let html = '', prev = null;
   S.chat.msgs.forEach((m, i) => {
@@ -829,19 +861,20 @@ function drawMsgs(forceBottom = false) {
     html += `<div class="row ${mine ? 'mine' : ''} ${cont ? 'cont' : ''}">
       ${mine ? '' : cont ? '<span class="spacer"></span>' : avatar(p)}
       <div class="col">${!mine && !cont ? `<span class="nick">${esc(p.display_name)}</span>` : ''}
-        <div class="bubble-line"><div class="bubble">${esc(m.body)}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
+        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}">${esc(m.body)}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
       </div></div>`;
     prev = m;
   });
-  if (S.chat.typing) html += `<div class="row typing">${avatar(p)}<div class="col"><div class="bubble-line"><div class="bubble"><i></i><i></i><i></i></div></div></div></div>`;
-  if (!S.chat.msgs.length && !S.chat.typing) html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
+  if (!S.chat.msgs.length) html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
   box.innerHTML = html;
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
     if (!confirm('이 메시지를 삭제할까요? 상대방 화면에서도 사라져요.')) return;
     try { await api.deleteMessage(b.dataset.del); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', 'alert'); }
   }));
+  S.chat.msgs.forEach(m => seenMsgs.add(m.id));
+  box.dataset.stick = stick ? '1' : '';
   if (stick) box.scrollTop = box.scrollHeight;
-  else if ($('#jump')) $('#jump').hidden = false;
+  else { box.scrollTop = keep; if ($('#jump')) $('#jump').hidden = false; }
 }
 async function openChat(partner) {
   if (S.chat.partner !== partner) {
@@ -849,15 +882,23 @@ async function openChat(partner) {
     S.chat.partner = partner; S.chat.msgs = []; S.chat.typing = false;
     S.chat.room = api.room(partner, on => {
       S.chat.typing = on; clearTimeout(S.chat.typingTimer);
-      if (on) S.chat.typingTimer = setTimeout(() => { S.chat.typing = false; drawMsgs(); }, 5000);
-      drawMsgs();
+      if (on) S.chat.typingTimer = setTimeout(() => { S.chat.typing = false; drawTyping(); }, 5000);
+      drawTyping(); // 목록은 다시 그리지 않는다 (스크롤이 튀지 않도록)
     });
   }
   if (S.tab !== 'chat') setTab('chat'); else renderChat();
   try {
     S.chat.msgs = await api.messagesWith(partner);
+    S.chat.msgs.forEach(m => seenMsgs.add(m.id)); // 처음 불러온 메시지는 튀어나오는 효과 없이
     if (S.chat.partner === partner) { drawMsgs(true); markRoomRead(); }
   } catch (e) { toast('대화를 불러오지 못했어요', 'alert'); }
+}
+// 입력 중 표시는 메시지 목록 밖(입력창 바로 위)에 띄워서 목록 높이가 바뀌지 않게 한다
+function drawTyping() {
+  const slot = $('#typingSlot'); if (!slot) return;
+  const on = S.chat.typing && S.chat.partner;
+  if (on && slot.hidden) slot.innerHTML = `${esc(person(S.chat.partner).display_name)}님이 입력 중 <span class="dots"><i></i><i></i><i></i></span>`;
+  slot.hidden = !on;
 }
 function closeRoom() { S.chat.room?.close(); S.chat.room = null; S.chat.partner = null; S.chat.msgs = []; S.chat.typing = false; }
 async function markRoomRead() {
@@ -883,12 +924,13 @@ function removeMsg(id) {
   api.conversations().then(c => { S.convs = c; if (S.tab === 'chat') renderChatListOnly(); renderBadges(); }).catch(() => {});
 }
 function renderChatListOnly() {
-  // 방을 다시 그리면 입력 중이던 글이 사라지므로, 목록만 갱신
-  const input = $('#msgInput'); const keep = input?.value; const focused = document.activeElement === input;
-  const scroll = $('#msgs')?.scrollTop;
-  renderChat();
-  if (input && $('#msgInput')) { $('#msgInput').value = keep; $('#msgInput').dispatchEvent(new Event('input')); if (focused) $('#msgInput').focus(); }
-  if (scroll != null && $('#msgs')) $('#msgs').scrollTop = scroll;
+  // 방(입력창 포함)은 그대로 두고 왼쪽 대화 목록만 새로 그린다
+  const list = $('#tab-chat .chat-list');
+  if (!list) return renderChat();
+  const keep = list.scrollTop;
+  list.innerHTML = convListHTML([...S.convs].sort((a, b) => new Date(b.last_at) - new Date(a.last_at)));
+  list.scrollTop = keep;
+  bindConvList(list);
 }
 function pickFriend() {
   const people = others();
@@ -1137,7 +1179,7 @@ async function goLive() {
         if (S.chat.msgs.some(x => x.id === m.id)) return;
         if (mine && S.chat.msgs.some(x => x.pending && x.body === m.body)) return; // 낙관적 전송분이 곧 교체됨
         S.chat.msgs.push(m);
-        if (!mine) { S.chat.typing = false; }
+        if (!mine) { S.chat.typing = false; clearTimeout(S.chat.typingTimer); }
         drawMsgs();
       }
       const roomVisible = S.chat.partner === partner && S.tab === 'chat' && !document.hidden;

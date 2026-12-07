@@ -393,7 +393,8 @@ button.book-card:hover { transform: translateY(-3px); }
 .row .nick { font-size: 12px; color: var(--ink-soft); margin: 0 0 3px 2px; }
 .bubble-line { display: flex; align-items: flex-end; gap: 5px; }
 .row.mine .bubble-line { flex-direction: row-reverse; }
-.bubble { padding: 8px 12px; border-radius: 4px 16px 16px 16px; background: #fff; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 2px rgba(0,0,0,.05); font-size: 15px; position: relative; animation: bin .25s ease; }
+.bubble { padding: 8px 12px; border-radius: 4px 16px 16px 16px; background: #fff; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 2px rgba(0,0,0,.05); font-size: 15px; position: relative; }
+.bubble.fresh { animation: bin .25s ease; }
 .row.mine .bubble { background: var(--kakao); border-radius: 16px 4px 16px 16px; }
 .row.cont .bubble { border-radius: 16px; }
 @keyframes bin { from { transform: scale(.85); opacity: 0; } }
@@ -565,3 +566,19 @@ button.book-card:hover { transform: translateY(-3px); }
 .mf b { display: block; font-size: 14px; font-weight: 400; } .mf small { color: #a993f0; font-size: 11px; }
 .friend-top small { display: block; }
 .multi-tag { display: inline-flex; align-items: center; gap: 3px; margin: 1px 0; padding: 0 8px; border-radius: 999px; background: var(--lav); color: #6f63d9; font-size: 11px; vertical-align: 2px; }
+
+/* ---------- 대화방: 입력 중 표시 · 휴대폰 전체 화면 ---------- */
+.typing-slot { position: absolute; left: 14px; bottom: 72px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(90,100,170,.15); font-size: 12px; color: var(--ink-soft); pointer-events: none; animation: rise .2s ease; }
+.typing-slot .dots { display: inline-flex; gap: 3px; }
+.typing-slot .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); animation: blink 1.2s infinite; }
+.typing-slot .dots i:nth-child(2) { animation-delay: .2s; } .typing-slot .dots i:nth-child(3) { animation-delay: .4s; }
+.msgs { overflow-anchor: none; }
+.composer { flex: none; }
+@media (max-width: 720px) {
+  html.chat-full, html.chat-full body { overflow: hidden; overscroll-behavior: none; }
+  html.chat-full .chat-wrap.in-room { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); min-height: 0; z-index: 40; border-radius: 0; border: 0; padding-bottom: env(safe-area-inset-bottom); }
+  html.chat-full .room-head { padding-top: calc(10px + env(safe-area-inset-top)); }
+  html.chat-full .site-footer { display: none; }
+  .typing-slot { bottom: 70px; }
+}
+@media (max-width: 720px) { .composer textarea { font-size: 16px; } }
