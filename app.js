@@ -38,6 +38,21 @@ function ago(d) {
   return new Date(d).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' });
 }
 function convTime(d) { return sameDay(d, Date.now()) ? clock(d) : new Date(d).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }); }
+// 글 속의 http(s) 주소를 눌러서 열 수 있는 링크로 (나머지는 그대로 이스케이프)
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+function cleanUrl(u) { u = u.replace(/[.,!?;:)\]}'"」』>]+$/, ''); try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } }
+function linkify(text) {
+  let out = '', last = 0;
+  for (const m of String(text ?? '').matchAll(URL_RE)) {
+    const href = cleanUrl(m[0]);
+    if (!href) continue;
+    const shown = m[0].replace(/[.,!?;:)\]}'"」』>]+$/, '');
+    out += esc(text.slice(last, m.index)) + `<a class="msg-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(shown)}</a>`;
+    last = m.index + shown.length;
+  }
+  return out + esc(String(text ?? '').slice(last));
+}
+const firstUrl = text => { for (const m of String(text ?? '').matchAll(URL_RE)) { const u = cleanUrl(m[0]); if (u) return u; } return null; };
 const josa = (w, pair) => { const c = String(w).charCodeAt(String(w).length - 1); const has = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; const [a, b] = pair.split('/'); return w + (has ? a : b); };
 const at = l => l.deliver_at || l.created_at; // 받은 사람 기준 도착 시각
 const pending = l => l.delivered === false;
@@ -189,12 +204,20 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 프로필 업데이트</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 대화 업데이트</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-pink">${ic('image', 16)}</span>채팅 사진 보내기: + 버튼으로 한 번에 10장까지</li>
+      <li><span class="c tint-mint">${ic('link', 16)}</span>링크 보내기: + 버튼 → 링크, 메시지·편지 속 주소는 눌러서 열기</li>
+      <li><span class="c tint-sky">${ic('clock', 16)}</span>최근 접속: 사이트를 나간 시각 기준으로, 다시 들어오면 바로 '정원에 있어요'</li>
+      <li><span class="c tint-lav">${ic('chat', 16)}</span>대화창 스크롤·입력창 흔들림 수정, 휴대폰 화면 넘침 수정</li>
+      <li><span class="c tint-butter">${ic('lock', 16)}</span>개인정보 처리방침 1.1.0: 사진·링크·프로필 사진 항목 반영</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.0.2 · 프로필 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('camera', 16)}</span>프로필 사진 바꾸기: 내 사진 올리기, Google 사진으로 되돌리기</li>
       <li><span class="c tint-lav">${ic('layers', 16)}</span>멀티프로필: 고른 친구에게만 다른 이름·사진·소개 보여주기 (친구에게는 표시되지 않아요)</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.0.1 · 패치 2</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('clock', 16)}</span>예약 편지: 12월 31일 밤, 새해 0시처럼 원하는 시각에 도착</li>
@@ -560,7 +583,7 @@ function letterHTML(l, preview = false) {
     <p class="to">To. ${esc(to.display_name)}</p>
     ${big}
     ${hand ? '<div class="ink-view"><canvas class="ink-canvas"></canvas></div>' : ''}
-    ${l.body ? `<div class="body">${esc(l.body)}</div>` : l.kind === 'letter' && preview && !hand ? '<div class="body" style="opacity:.5">여기에 마음을 적어 주세요…</div>' : ''}
+    ${l.body ? `<div class="body">${linkify(l.body)}</div>` : l.kind === 'letter' && preview && !hand ? '<div class="body" style="opacity:.5">여기에 마음을 적어 주세요…</div>' : ''}
     <p class="from">From. ${esc(from.display_name)}${dateStr ? ` · <small>${esc(dateStr)}</small>` : ''}</p>
   </div>`;
 }
@@ -772,8 +795,12 @@ function renderChat() {
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
           <button class="jump" id="jump" hidden>↓ 새 메시지</button>
+          <div class="attach-menu" id="attachMenu" hidden>
+            <button type="button" data-attach="photo"><span class="tint-pink">${ic('image', 22)}</span>사진</button>
+            <button type="button" data-attach="link"><span class="tint-mint">${ic('link', 22)}</span>링크</button>
+          </div>
           <form class="composer" id="composer">
- <button type="button" class="quick plus" id="attach" title="사진 보내기" aria-label="사진 보내기" ${isActive() ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
+ <button type="button" class="quick plus" id="attach" title="사진·링크 보내기" aria-label="사진·링크 보내기" aria-haspopup="true" ${isActive() ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
             <button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>
             <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${isActive() ? '메시지를 입력하세요' : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${isActive() ? '' : 'disabled'}></textarea>
             <button class="send" id="sendBtn" disabled>전송</button>
@@ -789,12 +816,18 @@ function renderChat() {
     else quickGift(p.id, b.dataset.gift, b);
   }));
   $('#snowball', el).addEventListener('click', e => poke(p.id, e.currentTarget));
-  $('#attach', el).addEventListener('click', () => {
+  // + 버튼: 사진 / 링크
+  const menu = $('#attachMenu', el);
+  $('#attach', el).addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; $('#attach', el).classList.toggle('open', !menu.hidden); });
+  document.addEventListener('click', function off(e) { if (!el.contains(menu)) return document.removeEventListener('click', off); if (!menu.contains(e.target)) { menu.hidden = true; $('#attach', el)?.classList.remove('open'); } });
+  $('[data-attach="photo"]', el).addEventListener('click', () => {
+    menu.hidden = true; $('#attach', el).classList.remove('open');
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
     inp.addEventListener('change', () => { [...inp.files].slice(0, 10).forEach(f => sendPhoto(p.id, f)); });
     inp.click();
   });
+  $('[data-attach="link"]', el).addEventListener('click', () => { menu.hidden = true; $('#attach', el).classList.remove('open'); openLinkSheet(p.id); });
   const input = $('#msgInput', el), send = $('#sendBtn', el), box = $('#msgs', el);
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(120, input.scrollHeight) + 'px'; send.disabled = !input.value.trim(); };
   input.addEventListener('input', () => {
@@ -864,6 +897,11 @@ window.visualViewport?.addEventListener('scroll', syncViewport);
 addEventListener('resize', () => fullChat(!!S.chat.partner));
 const nearBottom = b => b.scrollHeight - b.scrollTop - b.clientHeight < 80;
 const seenMsgs = new Set();
+function linkCard(text) {
+  const u = firstUrl(text); if (!u) return '';
+  const x = new URL(u);
+  return `<a class="link-card" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow ugc">${ic('link', 16)}<span><b>${esc(x.hostname.replace(/^www\./, ''))}</b><small>${esc((x.pathname + x.search).slice(0, 40) || '/')}</small></span></a>`;
+}
 /* 채팅 사진 */
 const photoUrls = new Map(); // 경로 → { url, at }
 function photoHTML(m) {
@@ -896,6 +934,41 @@ async function shrinkPhoto(file, max = 1280) {
     if (!blob || blob.type !== 'image/webp') blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .85));
     return { blob, w, h };
   } finally { URL.revokeObjectURL(url); }
+}
+function openLinkSheet(to) {
+  const body = openModal(`
+    <h2>${ic('link', 22)} 링크 보내기</h2>
+    <form class="form-grid" id="linkForm">
+      <div class="field"><label for="lkUrl">주소</label><input class="input" id="lkUrl" inputmode="url" autocomplete="off" placeholder="https://example.com" maxlength="800" required></div>
+      <div class="field"><label for="lkText">함께 보낼 말 (선택)</label><input class="input" id="lkText" maxlength="180" placeholder="예) 이거 같이 보자!"></div>
+      <p class="err" id="lkErr"></p>
+      <div class="modal-foot"><div class="sub"></div><button class="btn">${ic('send', 16)} 보내기</button></div>
+    </form>`);
+  setTimeout(() => $('#lkUrl', body)?.focus(), 50);
+  $('#linkForm', body).addEventListener('submit', async e => {
+    e.preventDefault();
+    let raw = $('#lkUrl', body).value.trim();
+    if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+    const url = cleanUrl(raw);
+    if (!url || !/\./.test(new URL(url).hostname)) return ($('#lkErr', body).textContent = '올바른 주소를 적어 주세요. 예) https://example.com');
+    const text = $('#lkText', body).value.trim();
+    closeModal();
+    await sendText(to, text ? `${text}\n${url}` : url);
+  });
+}
+async function sendText(to, text) {
+  const tmp = { id: 'tmp-' + Math.random(), sender_id: S.me.id, recipient_id: to, body: text, created_at: new Date().toISOString(), read_at: null, pending: true };
+  if (S.chat.partner === to) { S.chat.msgs.push(tmp); drawMsgs(true); }
+  try {
+    const row = await api.sendMessage(to, text);
+    seenMsgs.add(row.id);
+    const i = S.chat.msgs.indexOf(tmp);
+    if (i >= 0) { if (S.chat.msgs.some(m => m.id === row.id)) S.chat.msgs.splice(i, 1); else S.chat.msgs[i] = row; }
+    upsertConv(row); drawMsgs(); renderChatListOnly();
+  } catch (ex) {
+    tmp.failed = true; tmp.pending = false; drawMsgs();
+    toast('메시지를 보내지 못했어요: ' + esc(ex.message), 'alert');
+  }
 }
 async function sendPhoto(to, file) {
   if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
@@ -934,7 +1007,7 @@ function drawMsgs(forceBottom = false) {
     html += `<div class="row ${mine ? 'mine' : ''} ${cont ? 'cont' : ''}">
       ${mine ? '' : cont ? '<span class="spacer"></span>' : avatar(p)}
       <div class="col">${!mine && !cont ? `<span class="nick">${esc(p.display_name)}</span>` : ''}
-        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}${m.image_path || m.image_local ? ' photo' : ''}">${m.image_path || m.image_local ? photoHTML(m) : ''}${m.body ? (m.image_path || m.image_local ? `<div class="cap">${esc(m.body)}</div>` : esc(m.body)) : ''}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
+        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}${m.image_path || m.image_local ? ' photo' : ''}">${m.image_path || m.image_local ? photoHTML(m) : ''}${m.body ? (m.image_path || m.image_local ? `<div class="cap">${linkify(m.body)}</div>` : linkify(m.body) + linkCard(m.body)) : ''}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
       </div></div>`;
     prev = m;
   });
