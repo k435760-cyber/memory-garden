@@ -310,6 +310,38 @@ function ask({ title = '', text = '', ok = '확인', cancel = '취소', danger =
     if (field) { field.focus(); if (input.readonly) field.select(); } else okBtn.focus();
   });
 }
+/* 고르기 팝업: 휴대폰 기본 선택창(select) 대신 사이트 안에서 목록을 띄운다.
+   pick({ title, options: [{ v, label, html?, sub? }], value, search }) → 고른 값 / 취소 null */
+function pick({ title = '', icon = 'check', options = [], value = null, search = false, empty = '고를 수 있는 항목이 없어요' } = {}) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'ask pick';
+    d.innerHTML = `<div class="ask-in">
+        <div class="pick-head"><span class="ask-ic sm">${ic(icon, 18)}</span><h3>${esc(title)}</h3><button type="button" class="pick-x" aria-label="닫기">${ic('x', 16)}</button></div>
+        ${search ? '<input class="input" type="search" placeholder="이름으로 찾기" autocomplete="off" aria-label="이름으로 찾기">' : ''}
+        <div class="pick-list" role="listbox">${options.map(o => `<button type="button" role="option" class="pick-opt ${o.v === value ? 'on' : ''}" aria-selected="${o.v === value}" data-v="${esc(o.v)}" data-name="${esc(String(o.label).toLowerCase())}">
+            ${o.html || ''}<span class="pick-txt"><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</span>${o.v === value ? ic('check', 18) : ''}</button>`).join('') || `<p class="note">${esc(empty)}</p>`}
+          <p class="note pick-none" hidden>찾는 항목이 없어요</p></div>
+      </div>`;
+    document.body.appendChild(d);
+    const own = lockedY === null; lockScroll();
+    let result = null;
+    const q = $('input[type=search]', d);
+    q?.addEventListener('input', () => {
+      const t = q.value.trim().toLowerCase(); let n = 0;
+      $$('.pick-opt', d).forEach(b => { b.hidden = !!t && !b.dataset.name.includes(t); n += !b.hidden; });
+      $('.pick-none', d).hidden = n > 0;
+    });
+    $$('.pick-opt', d).forEach(b => b.addEventListener('click', () => { result = b.dataset.v; d.close(); }));
+    $('.pick-x', d).addEventListener('click', () => d.close());
+    d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    d.showModal();
+    ($('.pick-opt.on', d) || q || $('.pick-opt', d))?.focus();
+    $('.pick-opt.on', d)?.scrollIntoView({ block: 'center' });
+  });
+}
+const pickBtn = (attrs, label, placeholder = false) => `<button type="button" class="input pick-btn ${placeholder ? 'ph' : ''}" ${attrs}><span>${label}</span>${ic('chevron', 16)}</button>`;
 
 /* ================= 푸터: 버전 · 개인정보 ================= */
 let snowMade = 0;
@@ -688,7 +720,7 @@ function gardenRows() {
   return `${toggleRow('fireflies', 'sparkle', '밤 반딧불', '밤(19시~5시)이 되면 정원에 반딧불이 날아다녀요')}
     <div class="set-row col"><div><b>${ic('cloud', 16)} 날씨</b><small>비가 오면 꽃에 물방울이, 눈이 오면 겨울 정원이 돼요</small></div>${segRow('weather', [['auto', '실제 날씨'], ['clear', '맑음'], ['rain', '비'], ['snow', '눈']])}</div>
     <div class="set-row col" data-city ${set.weather === 'auto' ? '' : 'hidden'}><div><b>${ic('pin', 16)} 지역</b><small>선택한 도시의 현재 날씨를 Open-Meteo에서 받아와요. 기기의 위치 정보는 사용하지 않아요.</small></div>
-      <select class="input" data-citysel aria-label="지역">${Object.entries(CITIES).map(([k, [n]]) => `<option value="${k}" ${set.city === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      ${pickBtn('data-citysel aria-label="지역" aria-haspopup="listbox"', esc(CITIES[set.city]?.[0] || '서울'))}</div>
     <div class="set-row col"><div><b>${ic('clock', 16)} 시간</b><small>자동이면 지금 시각에 따라 새벽·낮·노을·밤으로 바뀌어요</small></div>${segRow('time', [['auto', '자동'], ['day', '항상 낮'], ['night', '항상 밤']])}</div>`;
 }
 function bindSettingRows(root) {
@@ -708,7 +740,12 @@ function bindSettingRows(root) {
     const city = $('[data-city]', root); if (city) city.hidden = S.settings.weather !== 'auto';
     changed(b.dataset.set);
   }));
-  $('[data-citysel]', root)?.addEventListener('change', e => { S.settings.city = e.target.value; changed('city'); });
+  $('[data-citysel]', root)?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const v = await pick({ title: '지역 고르기', icon: 'pin', value: S.settings.city, options: Object.entries(CITIES).map(([k, [n]]) => ({ v: k, label: n })) });
+    if (!v || v === S.settings.city) return;
+    S.settings.city = v; $('span', btn).textContent = CITIES[v][0]; changed('city');
+  });
 }
 function openSettings() {
   const body = openModal(`
@@ -790,7 +827,7 @@ function coupleHTML() {
     body = inc.map(c => `<div class="couple-req">${avatar(person(c.a))}<p><b>${esc(person(c.a).display_name)}</b>님이 커플 공개를 신청했어요</p>
         <div class="acts"><button type="button" class="btn sm" data-cacc="${esc(c.id)}">${ic('heart', 14)} 수락</button><button type="button" class="btn ghost sm" data-cdec="${esc(c.id)}">거절</button></div></div>`).join('') +
       (out ? `<div class="couple-req">${avatar(person(out.b))}<p><b>${esc(person(out.b).display_name)}</b>님에게 신청했어요. 수락을 기다리는 중이에요</p><div class="acts"><button type="button" class="btn ghost sm" data-cend="${esc(out.id)}">신청 취소</button></div></div>`
-        : `<div class="couple-form"><select class="input" id="coupleTo" aria-label="커플 공개를 신청할 친구"><option value="">친구 고르기</option>${choices.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}</select>
+        : `<div class="couple-form">${pickBtn('id="coupleTo" data-v="" aria-label="커플 공개를 신청할 친구" aria-haspopup="listbox"', '친구 고르기', true)}
           <button type="button" class="btn sm" id="coupleAsk" ${isActive() ? '' : 'disabled'}>${ic('heart', 15)} 신청하기</button></div>`);
   }
   return `<h3>${ic('heart', 18, '#f0739a')} 커플 공개</h3>
@@ -802,8 +839,16 @@ function bindCouple(root) {
     try { await fn(); if (msg) toast(msg, icon); await reloadCouples(); }
     catch (e) { toast(esc(e.message || e), 'alert'); }
   };
+  $('#coupleTo', root)?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const choices = others().filter(p => !coupleWith(p.id)).sort((a, b) => a.display_name.localeCompare(b.display_name, 'ko'));
+    const v = await pick({ title: '커플 공개를 신청할 친구', icon: 'heart', search: choices.length > 6, value: btn.dataset.v || null, empty: '신청할 수 있는 친구가 없어요',
+      options: choices.map(p => ({ v: p.id, label: p.display_name, sub: p.bio || '', html: avatar(p) })) });
+    if (!v) return;
+    btn.dataset.v = v; btn.classList.remove('ph'); $('span', btn).textContent = person(v).display_name;
+  });
   $('#coupleAsk', root)?.addEventListener('click', async () => {
-    const id = $('#coupleTo', root).value;
+    const id = $('#coupleTo', root).dataset.v;
     if (!id) return toast('신청할 친구를 골라 주세요', 'alert');
     const n = person(id).display_name;
     if (!(await ask({ title: `${n}님에게 커플 공개를 신청할까요?`, text: '수락하면 정원의 모든 친구에게 두 사람이 커플이라고 보여요.', icon: 'heart', ok: '신청하기' }))) return;

@@ -480,6 +480,25 @@ button.book-card:hover { transform: translateY(-3px); }
 .ask-acts { display: flex; gap: 8px; margin-top: 6px; }
 .ask-acts .btn { flex: 1; justify-content: center; }
 .ask-acts .btn:disabled { opacity: .45; cursor: not-allowed; }
+/* 고르기 팝업 (기본 선택창 대신) */
+.pick .ask-in { width: min(400px, 100%); text-align: left; gap: 12px; padding: 18px 16px 14px; max-height: min(560px, calc(100% - 8px)); display: flex; flex-direction: column; overflow: hidden; }
+.pick-head { display: flex; align-items: center; gap: 10px; padding: 0 2px; }
+.pick-head h3 { flex: 1; margin: 0; font-size: 16px; }
+.ask-ic.sm { width: 34px; height: 34px; justify-self: auto; flex: none; }
+.pick-x { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--ice); color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; flex: none; }
+.pick-list { overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 4px; margin: 0 -4px; padding: 0 4px 2px; }
+.pick-opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; border: 0; border-radius: 14px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.pick-opt:hover, .pick-opt:focus-visible { background: var(--ice); outline: none; }
+.pick-opt.on { background: var(--lav); color: #5b5fb3; }
+.pick-opt .avatar { width: 36px; height: 36px; font-size: 14px; flex: none; }
+.pick-txt { flex: 1; min-width: 0; display: grid; }
+.pick-txt b { font-weight: 600; font-size: 15px; }
+.pick-txt small { color: var(--ink-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-opt[hidden] { display: none; }
+.pick-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; color: var(--ink); }
+.pick-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-btn.ph span { color: var(--ink-faint); }
+.pick-btn .si { flex: none; color: var(--ink-faint); }
 
 /* 버전 */
 .ver-hero { text-align: center; padding: 10px 0 4px; }
@@ -773,7 +792,7 @@ html.nav-side .me-btn { margin-left: auto; }
 .couple-req p { margin: 0; flex: 1; min-width: 150px; font-size: 14px; }
 .couple-req .acts { display: flex; gap: 6px; }
 .couple-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.couple-form select { flex: 1; min-width: 150px; }
+.couple-form select, .couple-form .pick-btn { flex: 1; min-width: 150px; }
 .couple-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--pink); color: #c45c84; font-size: 11px; vertical-align: 2px; white-space: nowrap; }
 .couples-card { padding: 14px 18px; margin-bottom: 12px; background: linear-gradient(120deg, rgba(255,255,255,.85), rgba(255,227,238,.85)); }
 .couples-card h3 { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
