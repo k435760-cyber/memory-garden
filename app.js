@@ -1307,10 +1307,15 @@ async function sendPhoto(to, file) {
     toast('사진을 보내지 못했어요: ' + esc(ex.message || ex), 'alert');
   }
 }
-function drawMsgs(forceBottom = false) {
+const MSG_PAGE = 60; // 한 번에 불러오는 메시지 수 (위로 올리면 이전 대화를 더 불러온다)
+function drawMsgs(forceBottom = false, anchor = null) {
   const box = $('#msgs'); if (!box) return;
   drawTyping();
-  const stick = forceBottom || nearBottom(box);
+  if (!box.dataset.bound) {
+    box.dataset.bound = '1';
+    box.addEventListener('scroll', () => { if (box.scrollTop < 150) loadOlder(); }, { passive: true });
+  }
+  const stick = !anchor && (forceBottom || nearBottom(box));
   const keep = box.scrollTop;
   const p = person(S.chat.partner);
   let html = '', prev = null;
@@ -1328,6 +1333,9 @@ function drawMsgs(forceBottom = false) {
       </div></div>`;
     prev = m;
   });
+  if (S.chat.msgs.length) html = (S.chat.more
+      ? `<button type="button" class="older" id="olderBtn" ${S.chat.loadingOld ? 'disabled' : ''}>${S.chat.loadingOld ? '이전 대화를 불러오는 중…' : `${ic('undo', 13)} 이전 대화 더 보기`}</button>`
+      : `<div class="older end">${ic('snowflake', 13)} 대화의 시작이에요</div>`) + html;
   if (!S.chat.msgs.length) html = `<div class="room-empty"><div><div class="big-ic">${ic('snowflake', 40)}</div>${esc(p.display_name)}님에게 첫 인사를 건네 보세요</div></div>`;
   box.innerHTML = html;
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
@@ -1339,13 +1347,43 @@ function drawMsgs(forceBottom = false) {
   box.dataset.stick = stick ? '1' : '';
   loadPhotos(box);
   $$('[data-photo]', box).forEach(b => b.addEventListener('click', () => { const img = $('img', b); if (img?.src) openModal(`<div class="photo-view"><img src="${esc(img.src)}" alt="보낸 사진"></div>`, { wide: true }); }));
-  if (stick) box.scrollTop = box.scrollHeight;
+  $('#olderBtn', box)?.addEventListener('click', loadOlder);
+  if (anchor) box.scrollTop = box.scrollHeight - anchor.h + anchor.top;
+  else if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if ($('#jump')) $('#jump').hidden = false; }
+}
+async function loadOlder() {
+  const c = S.chat, partner = c.partner;
+  if (!partner || !c.more || c.loadingOld) return;
+  const first = c.msgs.find(m => !String(m.id).startsWith('tmp'));
+  if (!first) return;
+  c.loadingOld = true; drawOlderBtn();
+  try {
+    const rows = await api.messagesWith(partner, first.created_at);
+    if (c.partner !== partner) return;
+    const have = new Set(c.msgs.map(m => m.id));
+    const older = rows.filter(m => !have.has(m.id));
+    older.forEach(m => seenMsgs.add(m.id));
+    c.more = rows.length >= MSG_PAGE;
+    const box = $('#msgs');
+    const anchor = box ? { h: box.scrollHeight, top: box.scrollTop } : null;
+    c.msgs = [...older, ...c.msgs];
+    c.loadingOld = false;
+    drawMsgs(false, anchor);
+  } catch {
+    c.loadingOld = false; drawOlderBtn();
+    toast('이전 대화를 불러오지 못했어요', 'alert');
+  }
+}
+function drawOlderBtn() {
+  const b = $('#olderBtn'); if (!b) return;
+  b.disabled = !!S.chat.loadingOld;
+  b.innerHTML = S.chat.loadingOld ? '이전 대화를 불러오는 중…' : `${ic('undo', 13)} 이전 대화 더 보기`;
 }
 async function openChat(partner) {
   if (S.chat.partner !== partner) {
     closeRoom();
-    S.chat.partner = partner; S.chat.msgs = []; S.chat.typing = false;
+    S.chat.partner = partner; S.chat.msgs = []; S.chat.typing = false; S.chat.more = false; S.chat.loadingOld = false;
     S.chat.room = api.room(partner, on => {
       S.chat.typing = on; clearTimeout(S.chat.typingTimer);
       if (on) S.chat.typingTimer = setTimeout(() => { S.chat.typing = false; drawTyping(); }, 5000);
@@ -1354,7 +1392,9 @@ async function openChat(partner) {
   }
   if (S.tab !== 'chat') setTab('chat'); else renderChat();
   try {
-    S.chat.msgs = await api.messagesWith(partner);
+    const rows = await api.messagesWith(partner);
+    if (S.chat.partner !== partner) return;
+    S.chat.msgs = rows; S.chat.more = rows.length >= MSG_PAGE;
     S.chat.msgs.forEach(m => seenMsgs.add(m.id)); // 처음 불러온 메시지는 튀어나오는 효과 없이
     if (S.chat.partner === partner) { drawMsgs(true); markRoomRead(); }
   } catch (e) { toast('대화를 불러오지 못했어요', 'alert'); }

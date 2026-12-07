@@ -230,6 +230,7 @@ export function createDemoApi() {
     { id: 'm4', sender_id: 'u2', recipient_id: 'me', body: '헐 진짜네', created_at: t(1489), read_at: t(1480) },
     { id: 'm5', sender_id: 'me', recipient_id: 'u2', body: '사진 찍어서 보내줄게', created_at: t(1488), read_at: null },
   ];
+  for (let i = 0; i < 90; i++) msgs.push({ id: 'old' + i, sender_id: i % 3 ? 'u1' : 'me', recipient_id: i % 3 ? 'me' : 'u1', body: `지난 이야기 ${i + 1}`, created_at: t(20000 - i * 60), read_at: t(19000) });
   let h = {};
   // 데모: 서윤·하린은 커플, 도현이 나에게 커플 공개를 신청해 둔 상태
   let couples = [
@@ -335,7 +336,11 @@ export function createDemoApi() {
       }
       return wait([...map.values()]);
     },
-    async messagesWith(p) { return wait(msgs.filter(m => (m.sender_id === p && m.recipient_id === 'me') || (m.sender_id === 'me' && m.recipient_id === p))); },
+    async messagesWith(p, before) {
+      const all = msgs.filter(m => ((m.sender_id === p && m.recipient_id === 'me') || (m.sender_id === 'me' && m.recipient_id === p)) && (!before || m.created_at < before))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      return wait(all.slice(-60));
+    },
     markLeft() {},
     async uploadChatImage(to, blob) { return wait(await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }), 300); },
     async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },

@@ -804,3 +804,7 @@ html.sb-open .app { z-index: 46; }
   .chat-wrap:not(.in-room) { height: auto; min-height: 60vh; overflow: visible; }
   .chat-wrap:not(.in-room) .chat-list { overflow: visible; overscroll-behavior: auto; border-right: 0; border-radius: inherit; }
 }
+/* 이전 대화 더 보기 */
+.older { display: flex; align-items: center; justify-content: center; gap: 5px; margin: 4px auto 10px; padding: 6px 14px; border: 0; border-radius: 999px; background: rgba(255,255,255,.7); color: var(--ink-soft); font-size: 12px; }
+.older.end { background: none; color: var(--ink-faint); }
+button.older:disabled { opacity: .7; }
