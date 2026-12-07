@@ -186,11 +186,26 @@ function openModal(html, { wide = false, onClose = null, locked = false } = {}) 
   modal.dataset.locked = locked ? '1' : '';
   $('.modal-x', modal).hidden = locked;
   modalClose = onClose;
-  if (!modal.open) modal.showModal();
+  if (!modal.open) { lockScroll(); modal.showModal(); }
   return $('#modalBody');
 }
 function closeModal() { if (modal.open) modal.close(); }
-modal.addEventListener('close', () => { const f = modalClose; modalClose = null; f?.(); });
+// 팝업이 열려 있는 동안 뒤 화면이 스크롤되지 않도록 고정 (iOS·카톡 브라우저 포함)
+let lockedY = null;
+function lockScroll() {
+  if (lockedY !== null) return;
+  lockedY = scrollY;
+  document.documentElement.classList.add('modal-lock');
+  Object.assign(document.body.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0' });
+}
+function unlockScroll() {
+  if (lockedY === null) return;
+  const y = lockedY; lockedY = null;
+  document.documentElement.classList.remove('modal-lock');
+  Object.assign(document.body.style, { position: '', top: '', left: '', right: '' });
+  scrollTo({ top: y, behavior: 'instant' });
+}
+modal.addEventListener('close', () => { unlockScroll(); const f = modalClose; modalClose = null; f?.(); });
 modal.addEventListener('cancel', e => { if (modal.dataset.locked) e.preventDefault(); });
 $('.modal-x', modal).addEventListener('click', closeModal);
 modal.addEventListener('click', e => { if (e.target === modal && !modal.dataset.locked) closeModal(); });

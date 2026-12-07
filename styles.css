@@ -663,3 +663,7 @@ button.book-card:hover { transform: translateY(-3px); }
   .pp-stack td:first-child { font-weight: 700; color: #5b5fb3; }
   .pp-stack td:not(:first-child)::before { content: attr(data-label); display: block; font-size: 11px; color: var(--ink-faint); margin-bottom: 1px; }
 }
+
+/* 팝업 열림: 뒤 화면 스크롤 잠금 */
+html.modal-lock, html.modal-lock body { overflow: hidden; overscroll-behavior: none; }
+.modal, .modal-inner { overscroll-behavior: contain; }
