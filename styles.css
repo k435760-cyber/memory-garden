@@ -768,6 +768,17 @@ html.nav-side .me-btn { margin-left: auto; }
 .rep-opt input { accent-color: #f0739a; margin: 0; }
 .rep-note { display: flex; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 14px; background: var(--ice); font-size: 13px; color: var(--ink-soft); }
 .rep-note .si { flex: none; margin-top: 2px; }
+.rep-block { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: #fff; cursor: pointer; font-size: 14px; }
+.rep-block input { accent-color: #7b74d6; margin: 3px 0 0; }
+.rep-block small { display: block; color: var(--ink-faint); font-size: 12px; margin-top: 2px; }
+/* 차단 */
+.blocked-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 12px 12px; padding: 12px 14px; border-radius: 16px; background: var(--ice); color: var(--ink-soft); font-size: 13.5px; }
+.blocked-bar span { flex: 1; min-width: 160px; }
+.room-head .mini:disabled, .composer .quick:disabled { opacity: .4; cursor: not-allowed; }
+.block-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.block-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px dashed var(--line); }
+.block-list li b { flex: 1; font-weight: 600; font-size: 14px; }
+.block-list .avatar { width: 32px; height: 32px; font-size: 13px; }
 
 /* 새해 카운트다운 */
 .ny-card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 20px; margin-bottom: 14px; background: linear-gradient(115deg, #2f3570, #574a9e 55%, #8a5ea8); color: #fff; border: 0; }

@@ -72,16 +72,22 @@ const S = {
   garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
   settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
   chat: { partner: null, msgs: [], room: null, typing: false, typingTimer: null, sentTyping: 0 },
-  couples: [],
+  couples: [], blocked: new Set(),
   live: null, started: false,
 };
 const person = id => S.people.get(id) || { id, display_name: '알 수 없음', avatar_url: null };
 const isActive = () => S.profile?.status === 'active';
-const others = () => [...S.people.values()].filter(p => p.id !== S.me.id);
+const isBlocked = id => S.blocked.has(id);
+const others = () => [...S.people.values()].filter(p => p.id !== S.me.id && !isBlocked(p.id));
+const shownConvs = () => S.convs.filter(c => !isBlocked(c.partner_id)).sort((a, b) => new Date(b.last_at) - new Date(a.last_at));
+// 차단 등으로 서버가 거절하면 이유를 드러내지 않고 짧게 알린다
+const sendErr = ex => /row-level security|violates/i.test(ex?.message || '') ? '지금은 이 친구에게 보낼 수 없어요' : (ex?.message || String(ex));
+// 프로필 사진은 Google 프로필 사진과 이 서비스 저장소의 사진만 그린다 (서버도 같은 규칙으로 막음)
+const AV_OK = new RegExp('^(https://lh[3-6]\\.googleusercontent\\.com/|' + CONFIG.SUPABASE_URL.replace(/[.]/g, '\\.') + '/storage/v1/object/public/mg-avatars/|data:image/(webp|jpeg|png);base64,)');
 
 function avatar(p, cls = '') {
   const on = S.online.has(p.id) && p.id !== S.me?.id ? ' online' : '';
-  const url = typeof p.avatar_url === 'string' && /^(https:\/\/|data:image\/(webp|jpeg|png);base64,)/.test(p.avatar_url) ? p.avatar_url : null;
+  const url = typeof p.avatar_url === 'string' && AV_OK.test(p.avatar_url) ? p.avatar_url : null;
   const inner = url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : esc((p.display_name || '?').trim().slice(0, 1));
   return `<span class="avatar${on} ${cls}" data-uid="${esc(p.id)}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}">${inner}</span>`;
 }
@@ -132,7 +138,7 @@ function flyEnvelope(fromEl, iconHTML) {
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter' }[icon] || 'sky';
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter', ban: 'lav', bell: 'butter' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
@@ -152,6 +158,60 @@ function chime() {
       o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + i * .09); o.stop(ctx.currentTime + i * .09 + .55);
     });
   } catch { /* 소리 없이 진행 */ }
+}
+
+/* ================= 브라우저 알림 · 아이콘 배지 ================= */
+// 정원 창이 열려 있지만 다른 탭·창을 보고 있을 때 기기 알림으로 알려 준다.
+// 알림은 이 기기 안에서만 만들어지며 서버로 보내는 정보는 없다. (사이트를 닫으면 알림도 오지 않음)
+const notifySupported = () => 'Notification' in window;
+let swReg = null;
+async function ensureSW() {
+  if (swReg || !('serviceWorker' in navigator) || location.protocol === 'file:') return swReg;
+  try { swReg = await navigator.serviceWorker.register('sw.js'); } catch { swReg = null; }
+  return swReg;
+}
+async function enableNotify() {
+  if (!notifySupported()) { toast('이 브라우저는 알림을 지원하지 않아요. Chrome·Safari·Edge로 열어 주세요', 'alert'); return false; }
+  let perm = Notification.permission;
+  if (perm === 'default') { try { perm = await Notification.requestPermission(); } catch { perm = 'denied'; } }
+  if (perm !== 'granted') { toast('알림이 차단되어 있어요. 주소창 왼쪽 자물쇠 아이콘에서 알림을 허용해 주세요', 'alert'); return false; }
+  await ensureSW();
+  toast('이제 다른 창을 보고 있을 때도 알려 드릴게요', 'bell');
+  return true;
+}
+function goTo(go) {
+  if (!go) return;
+  if (go.t === 'chat') { setTab('chat'); openChat(go.id); }
+  else if (go.t === 'letter') openLetter(go.id);
+  else if (go.t === 'tab') setTab(go.tab);
+}
+async function notify(title, body, go, tag) {
+  if (!S.settings.notify || !notifySupported() || Notification.permission !== 'granted') return;
+  if (!document.hidden && document.hasFocus()) return; // 보고 있으면 화면 안의 알림으로 충분
+  const opts = { body: S.settings.notifyPreview ? body : '새 소식이 있어요', tag: tag || 'mg', renotify: true, data: { go }, lang: 'ko' };
+  try {
+    const reg = await ensureSW();
+    if (reg) return await reg.showNotification(title, opts);
+  } catch { /* 아래 방식으로 */ }
+  try {
+    const n = new Notification(title, opts);
+    n.onclick = () => { focus(); n.close(); goTo(go); };
+  } catch { /* 이 브라우저에서는 알림을 띄울 수 없음 */ }
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data && 'mgGo' in e.data) goTo(e.data.mgGo); });
+// 탭 아이콘(파비콘)에 읽지 않은 수를 붙인다. 바탕화면에 설치한 앱이면 앱 아이콘 배지도.
+let iconBase = null, iconLast = -1;
+function setIconBadge(n) {
+  if (n === iconLast) return;
+  iconLast = n;
+  const link = document.querySelector('link[rel="icon"]');
+  if (link) {
+    iconBase ||= decodeURIComponent(link.href.replace(/^data:image\/svg\+xml,/, ''));
+    const t = n > 9 ? '9+' : String(n);
+    const svg = n ? iconBase.replace('</svg>', `<circle cx="18" cy="6" r="6" fill="#f0739a" stroke="#fff" stroke-width="1"/><text x="18" y="8.6" font-size="${t.length > 1 ? 6.5 : 8}" font-family="sans-serif" font-weight="700" text-anchor="middle" fill="#fff" stroke="none">${t}</text></svg>`) : iconBase;
+    link.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+  try { if (n) navigator.setAppBadge?.(n)?.catch?.(() => {}); else navigator.clearAppBadge?.()?.catch?.(() => {}); } catch { /* 지원 안 함 */ }
 }
 
 /* 눈 내리는 배경 */
@@ -222,8 +282,15 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 패치 III</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 안전 업데이트</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-lav">${ic('ban', 16)}</span>차단: 대화방 오른쪽 위 버튼이나 신고할 때 함께. 서로 메시지·편지·선물·눈뭉치를 보낼 수 없고 목록에서 숨겨져요. 설정에서 해제</li>
+      <li><span class="c tint-butter">${ic('bell', 16)}</span>브라우저 알림: 다른 탭·창을 보고 있어도 새 메시지·편지를 알려 줘요 (설정 → 알림)</li>
+      <li><span class="c tint-pink">${ic('mail', 16)}</span>탭 아이콘에 읽지 않은 수 표시</li>
+      <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 눈뭉치 보낸 사람 위조 차단, 실시간 채널은 가입자만, 프로필 사진 주소 제한, 도배 방지</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.1.0 · 패치 III</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('menu', 16)}</span>사이드바: 왼쪽 메뉴로 탭 이동 (휴대폰은 왼쪽 위 메뉴 버튼). 설정에서 위쪽 가로 탭으로 바꿀 수 있어요</li>
       <li><span class="c tint-sky">${ic('settings', 16)}</span>설정 메뉴: 화면·정원·커플 공개·계정을 한곳에서</li>
@@ -231,7 +298,7 @@ function openVersion(e) {
       <li><span class="c tint-pink">${ic('heart', 16)}</span>커플 공개: 서로 동의하면 "A와 B님이 커플이에요"로 친구들에게 보여요</li>
       <li><span class="c tint-peach">${ic('flag', 16)}</span>대화 신고: 대화방 오른쪽 위 깃발 버튼</li>
       <li><span class="c tint-mint">${ic('check', 16)}</span>편지함에서 앨범 핀과 도착 시각이 겹치던 문제 수정</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.0.4 · 연말 결산</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('sparkle', 16)}</span>올해의 정원 결산: 주고받은 편지·꽃·무지개·하트, 가장 많이 이야기한 친구, 가장 따뜻했던 달, 꽃 도감을 한 장으로 (정원 탭, 12월~1월)</li>
@@ -388,13 +455,14 @@ function render(which = S.tab) {
 }
 function renderBadges() {
   const unreadMail = S.letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
-  const unreadChat = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+  const unreadChat = shownConvs().reduce((a, c) => a + (c.unread || 0), 0);
   const couple = incomingCouples().length;
   for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat], ['settings', couple], ['any', unreadMail + unreadChat + couple]]) {
     $$(`[data-badge="${k}"]`).forEach(d => { d.hidden = !n; d.textContent = n > 99 ? '99+' : n; });
   }
   const total = unreadMail + unreadChat;
   document.title = (total ? `(${total}) ` : '') + 'Memory Garden · 겨울 편지 정원';
+  setIconBadge(total);
 }
 function renderMe() {
   $('#meBtn').innerHTML = avatar(S.profile || { id: S.me.id, display_name: '나' });
@@ -409,7 +477,7 @@ function renderPolicyNotice() {
   let seen = false; try { seen = !!localStorage.getItem(key); } catch { /* 무시 */ }
   el.hidden = seen || !CONFIG.POLICY_NOTICE_UNTIL || Date.now() > new Date(CONFIG.POLICY_NOTICE_UNTIL + 'T23:59:59+09:00');
   if (el.hidden) return;
-  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 대화 신고 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
+  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 대화 신고, 차단 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
   $('#pnView', el).addEventListener('click', openPrivacy);
   $('#pnClose', el).addEventListener('click', () => { try { localStorage.setItem(key, '1'); } catch { /* 무시 */ } el.hidden = true; });
 }
@@ -591,7 +659,10 @@ function bindSettingRows(root) {
     if (key === 'countdown') { renderSidebar(); $('#nyOverlay').hidden = true; }
     if (['weather', 'city', 'time', 'fireflies'].includes(key)) refreshSky();
   };
-  $$('[data-toggle]', root).forEach(c => c.addEventListener('change', () => { S.settings[c.dataset.toggle] = c.checked; changed(c.dataset.toggle); }));
+  $$('[data-toggle]', root).forEach(c => c.addEventListener('change', async () => {
+    if (c.dataset.toggle === 'notify' && c.checked && !(await enableNotify())) { c.checked = false; return; }
+    S.settings[c.dataset.toggle] = c.checked; changed(c.dataset.toggle);
+  }));
   $$('[data-set]', root).forEach(b => b.addEventListener('click', () => {
     S.settings[b.dataset.set] = b.dataset.v;
     $$(`[data-set="${b.dataset.set}"]`, root).forEach(x => x.classList.toggle('on', x === b));
@@ -613,16 +684,23 @@ function openSettings() {
 function renderSettings() {
   const el = $('#tab-settings');
   el.innerHTML = `
-    <div class="section-title"><h2>설정</h2><p>화면, 정원, 커플 공개, 계정</p></div>
+    <div class="section-title"><h2>설정</h2><p>화면, 알림, 정원, 커플 공개, 차단, 계정</p></div>
     <div class="settings-grid">
       <div class="card set-card"><h3>${ic('layers', 18)} 화면</h3><div class="set-list">
         <div class="set-row col"><div><b>${ic('menu', 16)} 메뉴 모양</b><small>사이드바는 휴대폰에서 왼쪽 위 메뉴 버튼으로 열려요</small></div>${segRow('nav', [['side', '사이드바'], ['top', '위쪽 가로 탭']])}</div>
         ${toggleRow('countdown', 'party', '새해 카운트다운', '12월에는 정원과 사이드바에 새해까지 남은 시간이 보여요')}
         ${toggleRow('bgSnow', 'snowflake', '배경 눈 내리기', '화면 전체에 내리는 눈')}
+      </div></div>
+      <div class="card set-card"><h3>${ic('bell', 18)} 알림</h3><div class="set-list">
         ${toggleRow('sound', 'sparkle', '알림 소리', '편지·메시지가 오면 작은 종소리가 나요')}
+        ${notifySupported() ? `${toggleRow('notify', 'bell', '브라우저 알림', '정원을 열어 둔 채 다른 탭·창을 보고 있을 때 기기 알림으로 알려 줘요')}
+        ${toggleRow('notifyPreview', 'chat', '알림에 내용 보이기', '끄면 "새 소식이 있어요"라고만 보여요')}`
+          : `<p class="note">이 브라우저는 알림을 지원하지 않아요. 카카오톡 등 앱 안에서 열었다면 Chrome·Safari로 열어 주세요. iPhone은 Safari에서 공유 → 홈 화면에 추가한 뒤 그 아이콘으로 열면 알림을 받을 수 있어요.</p>`}
+        <p class="note">탭 제목과 아이콘에 읽지 않은 수가 표시돼요. 사이트를 완전히 닫으면 알림이 오지 않아요.</p>
       </div></div>
       <div class="card set-card"><h3>${ic('flower', 18)} 정원</h3><div class="set-list">${gardenRows()}</div></div>
       <div class="card set-card" id="coupleCard">${coupleHTML()}</div>
+      <div class="card set-card" id="blockCard">${blockedHTML()}</div>
       <div class="card set-card"><h3>${ic('user', 18)} 계정</h3>
         <div class="set-acts">
           <button type="button" class="btn ghost sm" id="sProfile">${ic('pen', 15)} 프로필·멀티프로필</button>
@@ -636,6 +714,7 @@ function renderSettings() {
     </div>`;
   bindSettingRows(el);
   bindCouple($('#coupleCard', el));
+  $$('[data-unblock]', el).forEach(b => b.addEventListener('click', () => unblockUser(b.dataset.unblock)));
   $('#sProfile', el).addEventListener('click', openMe);
   $('#sOut', el).addEventListener('click', signOutNow);
   $('#sLeave', el).addEventListener('click', () => leaveNow($('#sErr', el)));
@@ -644,7 +723,7 @@ function renderSettings() {
 }
 async function signOutNow() { await api.signOut(); location.href = location.pathname; }
 async function leaveNow(errEl) {
-  const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 커플 공개, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
+  const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 커플 공개, 차단 목록, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
   if (ok !== '탈퇴') return;
   try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
   catch (ex) { errEl.textContent = '탈퇴하지 못했어요: ' + ex.message; }
@@ -654,7 +733,7 @@ async function leaveNow(errEl) {
 const myCouple = () => S.couples.find(c => c.status === 'accepted' && (c.a === S.me.id || c.b === S.me.id));
 const partnerOf = c => (c.a === S.me.id ? c.b : c.a);
 const coupleWith = id => { const c = S.couples.find(x => x.status === 'accepted' && (x.a === id || x.b === id)); return c ? (c.a === id ? c.b : c.a) : null; };
-const incomingCouples = () => S.couples.filter(c => c.status === 'pending' && c.b === S.me?.id && S.people.has(c.a));
+const incomingCouples = () => S.couples.filter(c => c.status === 'pending' && c.b === S.me?.id && S.people.has(c.a) && !isBlocked(c.a));
 const outgoingCouple = () => S.couples.find(c => c.status === 'pending' && c.a === S.me.id);
 const andName = n => `<b>${esc(n)}</b>${josa(n, '과/와').slice(n.length)}`;
 function coupleHTML() {
@@ -716,6 +795,7 @@ function openReport(target) {
         <div class="rep-reasons">${REPORT_REASONS.map(([v, n], i) => `<label class="rep-opt"><input type="radio" name="reason" value="${v}" ${i === 0 ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
       <div class="field"><label for="repDetail">자세한 내용 (선택)</label><textarea class="textarea" id="repDetail" maxlength="500" rows="3" placeholder="어떤 일이 있었는지 알려 주세요"></textarea></div>
       <p class="rep-note">${ic('info', 15)}<span>신고하면 두 사람의 <b>최근 대화 20개</b>가 함께 운영자에게 전달돼요. 상대방에게는 신고 사실이 알려지지 않아요.<br>지금 위험한 상황이라면 <b>112</b>, 학교폭력은 <b>117</b>에 바로 알려 주세요.</span></p>
+      <label class="rep-block"><input type="checkbox" id="repBlock" ${isBlocked(target) ? 'checked disabled' : ''}><span>${ic('ban', 15)} 이 친구 차단하기 <small>서로 메시지·편지를 보낼 수 없게 돼요</small></span></label>
       <p class="err" id="repErr"></p>
       <div class="modal-foot"><div class="sub"></div><button class="btn danger" id="repSend">${ic('flag', 16)} 신고하기</button></div>
     </form>`);
@@ -724,7 +804,9 @@ function openReport(target) {
     const btn = $('#repSend', body); btn.disabled = true;
     try {
       await api.report(target, $('input[name="reason"]:checked', body).value, $('#repDetail', body).value.trim());
+      const alsoBlock = $('#repBlock', body).checked && !isBlocked(target);
       closeModal(); toast('신고를 접수했어요. 운영자가 확인할게요', 'flag');
+      if (alsoBlock) await blockUser(target, false);
     } catch (ex) { $('#repErr', body).textContent = ex.message || String(ex); btn.disabled = false; }
   });
 }
@@ -1078,7 +1160,7 @@ function renderWrite() {
       else toast(`<b>${name}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 보냈어요`, giftIcon(row, 20));
       S.write = { ...w, body: '', ink: null, at: '' };
       setTimeout(renderWrite, 400); renderBadges();
-    } catch (ex) { err.textContent = '보내지 못했어요: ' + (ex.message || ex); btn.disabled = false; }
+    } catch (ex) { err.textContent = '보내지 못했어요: ' + sendErr(ex); btn.disabled = false; }
   });
 }
 async function quickGift(to, kind, fromEl, body = null) {
@@ -1091,13 +1173,13 @@ async function quickGift(to, kind, fromEl, body = null) {
     if (r) burst(giftFx(row), r.left + r.width / 2, r.top + r.height / 2, 10, 90);
     toast(`<b>${esc(person(to).display_name)}</b>님에게 ${esc(josa(giftLabel(row), '을/를'))} 건넸어요`, giftIcon(row, 20));
     if (S.tab === 'garden') renderGarden();
-  } catch (e) { toast('보내지 못했어요: ' + esc(e.message), 'alert'); }
+  } catch (e) { toast('보내지 못했어요: ' + esc(sendErr(e)), 'alert'); }
 }
 
 /* ================= 메시지 (카톡 스타일) ================= */
 function renderChat() {
   const el = $('#tab-chat');
-  const convs = [...S.convs].sort((a, b) => new Date(b.last_at) - new Date(a.last_at));
+  const convs = shownConvs();
   const p = S.chat.partner ? person(S.chat.partner) : null;
   el.innerHTML = `
     <div class="card chat-wrap ${p ? 'in-room' : ''}">
@@ -1106,7 +1188,7 @@ function renderChat() {
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
             <div><b>${esc(p.display_name)}</b><small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
-            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button></div>
+            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini" id="blockBtn" title="${isBlocked(p.id) ? '차단 해제' : '차단하기'}" aria-label="${isBlocked(p.id) ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
@@ -1115,7 +1197,8 @@ function renderChat() {
             <button type="button" data-attach="photo"><span class="tint-pink">${ic('image', 22)}</span>사진</button>
             <button type="button" data-attach="link"><span class="tint-mint">${ic('link', 22)}</span>링크</button>
           </div>
-          <form class="composer" id="composer">
+          ${isBlocked(p.id) ? `<div class="blocked-bar">${ic('ban', 18)}<span>차단한 친구예요. 서로 메시지와 편지를 보낼 수 없어요.</span><button type="button" class="btn ghost sm" id="unblockBar">차단 해제</button></div>` : ''}
+          <form class="composer" id="composer" ${isBlocked(p.id) ? 'hidden' : ''}>
  <button type="button" class="quick plus" id="attach" title="사진·링크 보내기" aria-label="사진·링크 보내기" aria-haspopup="true" ${isActive() ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
             <button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>
             <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${isActive() ? '메시지를 입력하세요' : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${isActive() ? '' : 'disabled'}></textarea>
@@ -1133,6 +1216,9 @@ function renderChat() {
   }));
   $('#snowball', el).addEventListener('click', e => poke(p.id, e.currentTarget));
   $('#reportBtn', el).addEventListener('click', () => openReport(p.id));
+  $('#blockBtn', el).addEventListener('click', () => (isBlocked(p.id) ? unblockUser(p.id) : blockUser(p.id)));
+  $('#unblockBar', el)?.addEventListener('click', () => unblockUser(p.id));
+  if (isBlocked(p.id)) $$('[data-gift], #snowball', el).forEach(b => { b.disabled = true; });
   // + 버튼: 사진 / 링크
   const menu = $('#attachMenu', el);
   $('#attach', el).addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; $('#attach', el).classList.toggle('open', !menu.hidden); });
@@ -1170,7 +1256,7 @@ function renderChat() {
       upsertConv(row); drawMsgs();
     } catch (ex) {
       tmp.failed = true; tmp.pending = false; drawMsgs();
-      toast('메시지를 보내지 못했어요: ' + esc(ex.message), 'alert');
+      toast('메시지를 보내지 못했어요: ' + esc(sendErr(ex)), 'alert');
     }
   });
   box.addEventListener('scroll', () => { if (nearBottom(box)) $('#jump', el).hidden = true; });
@@ -1284,7 +1370,7 @@ async function sendText(to, text) {
     upsertConv(row); drawMsgs(); renderChatListOnly();
   } catch (ex) {
     tmp.failed = true; tmp.pending = false; drawMsgs();
-    toast('메시지를 보내지 못했어요: ' + esc(ex.message), 'alert');
+    toast('메시지를 보내지 못했어요: ' + esc(sendErr(ex)), 'alert');
   }
 }
 async function sendPhoto(to, file) {
@@ -1304,7 +1390,7 @@ async function sendPhoto(to, file) {
     upsertConv(row); drawMsgs(); renderChatListOnly();
   } catch (ex) {
     if (tmp) { tmp.failed = true; tmp.pending = false; drawMsgs(); }
-    toast('사진을 보내지 못했어요: ' + esc(ex.message || ex), 'alert');
+    toast('사진을 보내지 못했어요: ' + esc(sendErr(ex)), 'alert');
   }
 }
 const MSG_PAGE = 60; // 한 번에 불러오는 메시지 수 (위로 올리면 이전 대화를 더 불러온다)
@@ -1434,7 +1520,7 @@ function renderChatListOnly() {
   const list = $('#tab-chat .chat-list');
   if (!list) return renderChat();
   const keep = list.scrollTop;
-  list.innerHTML = convListHTML([...S.convs].sort((a, b) => new Date(b.last_at) - new Date(a.last_at)));
+  list.innerHTML = convListHTML(shownConvs());
   list.scrollTop = keep;
   bindConvList(list);
 }
@@ -1449,10 +1535,45 @@ function pickFriend() {
 function poke(to, el) {
   if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
   if (!S.online.has(to)) return toast(`${esc(person(to).display_name)}님은 지금 정원에 없어요. 꽃이나 편지를 남겨 보세요`, 'moon');
-  S.live?.poke(to, 'snow');
+  if (isBlocked(to)) return toast('차단한 친구에게는 던질 수 없어요', 'ban');
   const r = el.getBoundingClientRect();
-  burst(['snow', 'snow', 'sparkle'], r.left + r.width / 2, r.top, 10, 100);
-  toast(`<b>${esc(person(to).display_name)}</b>님에게 눈뭉치를 던졌어요!`, 'snowflake');
+  Promise.resolve(S.live?.poke(to)).then(() => {
+    burst(['snow', 'snow', 'sparkle'], r.left + r.width / 2, r.top, 10, 100);
+    toast(`<b>${esc(person(to).display_name)}</b>님에게 눈뭉치를 던졌어요!`, 'snowflake');
+  }).catch(ex => toast('눈뭉치를 던지지 못했어요: ' + esc(sendErr(ex)), 'alert'));
+}
+
+/* ================= 차단 ================= */
+// 차단하면 서로 메시지·편지·선물·눈뭉치·커플 신청을 보낼 수 없고, 친구 목록과 대화 목록에서 숨겨진다.
+// 상대에게는 차단 사실을 알리지 않는다.
+async function blockUser(id, ask = true) {
+  const n = person(id).display_name;
+  if (ask && !confirm(`${n}님을 차단할까요?\n\n· 서로 메시지, 편지, 선물, 눈뭉치를 보낼 수 없어요\n· 친구 목록과 대화 목록에서 숨겨져요\n· 커플 공개 중이거나 신청이 오가고 있었다면 해제돼요\n· 상대에게는 알리지 않아요\n\n설정 > 차단한 친구에서 언제든 해제할 수 있어요.`)) return false;
+  try {
+    await api.block(id);
+    S.blocked.add(id);
+    toast(`<b>${esc(n)}</b>님을 차단했어요`, 'ban');
+    reloadCouples().catch(() => {});
+    render(); renderSidebar();
+    return true;
+  } catch (ex) { toast('차단하지 못했어요: ' + esc(ex.message || ex), 'alert'); return false; }
+}
+async function unblockUser(id) {
+  const n = person(id).display_name;
+  if (!confirm(`${n}님 차단을 해제할까요?`)) return;
+  try {
+    await api.unblock(id);
+    S.blocked.delete(id);
+    toast(`<b>${esc(n)}</b>님 차단을 해제했어요`, 'check');
+    render(); renderSidebar();
+  } catch (ex) { toast('해제하지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+}
+function blockedHTML() {
+  const list = [...S.blocked];
+  return `<h3>${ic('ban', 18)} 차단한 친구</h3>
+    <p class="note">차단한 친구와는 서로 메시지·편지·선물·눈뭉치를 보낼 수 없어요. 상대에게는 알리지 않아요.</p>
+    ${list.length ? `<ul class="block-list">${list.map(id => `<li>${avatar(person(id))}<b>${esc(person(id).display_name)}</b><button type="button" class="btn ghost sm" data-unblock="${esc(id)}">해제</button></li>`).join('')}</ul>`
+      : '<p class="note">차단한 친구가 없어요.</p>'}`;
 }
 
 /* ================= 친구들 ================= */
@@ -1652,13 +1773,14 @@ $('#meBtn').addEventListener('click', openMe);
 async function goLive() {
   const H = {
     letter(l) {
-      if (S.letters.some(x => x.id === l.id) || pending(l)) return;
+      if (S.letters.some(x => x.id === l.id) || pending(l) || isBlocked(l.sender_id)) return;
       if (l.ink) l.ink_v = 1;
       S.letters.unshift(l);
       if (!S.people.has(l.sender_id)) refreshPeople();
       const who = esc(person(l.sender_id).display_name);
       const late = new Date(at(l)) - new Date(l.created_at) > 60000; // 예약해 둔 편지
       chime();
+      notify(`${person(l.sender_id).display_name}님의 ${giftLabel(l)}`, late ? '예약해 둔 마음이 지금 도착했어요' : `${josa(giftLabel(l), '이/가')} 도착했어요`, { t: 'letter', id: l.id }, 'letter-' + l.id);
       toast(late ? `<b>${who}</b>님이 예약해 둔 ${esc(josa(giftLabel(l), '이/가'))} 지금 도착했어요` : `<b>${who}</b>님이 ${esc(josa(giftLabel(l), '을/를'))} 보냈어요`, giftIcon(l, 20), () => openLetter(l.id));
       burst(giftFx(l), innerWidth - 120, 110, 12, 110);
       if (S.tab === 'garden' || S.tab === 'mailbox') render(); else renderBadges();
@@ -1689,10 +1811,13 @@ async function goLive() {
       }
       const roomVisible = S.chat.partner === partner && S.tab === 'chat' && !document.hidden;
       upsertConv(m, !mine && !roomVisible);
-      if (!mine) {
+      if (!mine && !isBlocked(m.sender_id)) {
         if (!S.people.has(m.sender_id)) refreshPeople();
         if (roomVisible) markRoomRead();
-        else { chime(); toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${m.body ? esc(m.body.slice(0, 60)) : '사진을 보냈어요'}`, 'chat', () => openChat(m.sender_id)); }
+        else {
+          chime();
+          notify(person(m.sender_id).display_name, m.body ? m.body.slice(0, 100) : '사진을 보냈어요', { t: 'chat', id: m.sender_id }, 'chat-' + m.sender_id);
+          toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${m.body ? esc(m.body.slice(0, 60)) : '사진을 보냈어요'}`, 'chat', () => openChat(m.sender_id)); }
       }
       if (S.tab === 'chat') renderChatListOnly(); else renderBadges();
     },
@@ -1724,6 +1849,7 @@ async function goLive() {
       const n = p?.new || {};
       if (p?.eventType === 'INSERT' && n.b === S.me.id && n.status === 'pending') {
         chime(); toast(`<b>${esc(person(n.a).display_name)}</b>님이 커플 공개를 신청했어요`, 'heart', () => setTab('settings'));
+        notify('커플 공개 신청', `${person(n.a).display_name}님이 커플 공개를 신청했어요`, { t: 'tab', tab: 'settings' }, 'couple');
       }
       if (p?.eventType === 'UPDATE' && n.status === 'accepted' && n.a === S.me.id) {
         chime(); toast(`<b>${esc(person(n.b).display_name)}</b>님이 커플 공개를 수락했어요`, 'heart');
@@ -1732,7 +1858,9 @@ async function goLive() {
       reloadCouples().catch(() => {});
     },
     poke(pl) {
+      if (isBlocked(pl.from)) return;
       chime();
+      notify('눈뭉치!', `${person(pl.from).display_name}님이 눈뭉치를 던졌어요`, { t: 'chat', id: pl.from }, 'poke');
       burst(['snow', 'snow', 'dot', 'sparkle'], innerWidth / 2, innerHeight / 3, 24, 220);
       toast(`<b>${esc(person(pl.from).display_name)}</b>님이 눈뭉치를 던졌어요! 받아칠까요?`, 'snowflake', () => openChat(pl.from));
     },
@@ -1763,6 +1891,7 @@ async function start() {
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
     api.multi().then(m => { S.multi = m; if (S.tab === 'friends') renderFriends(); }).catch(() => {});
+    api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
     api.couples().then(c => {
       S.couples = c; renderSidebar(); if (S.tab === 'friends' || S.tab === 'settings') render();
       const inc = incomingCouples();
@@ -1777,6 +1906,7 @@ async function start() {
     setTab(location.hash.slice(1) || 'garden', false);
     renderSidebar();
     goLive().catch(e => console.warn('realtime', e));
+    if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
     setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); } }, 5 * 60 * 1000);
     setInterval(refreshSeen, 30 * 1000); // '3분 전' 같은 글자를 계속 맞춘다

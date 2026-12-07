@@ -108,6 +108,10 @@ export async function createSupabaseApi() {
     async coupleRespond(id, accept) { ok(await sb.rpc('mg_couple_respond', { p_id: id, p_accept: accept })); },
     async coupleEnd(id) { ok(await sb.rpc('mg_couple_end', { p_id: id })); },
     async report(target, reason, detail) { ok(await sb.rpc('mg_report', { p_target: target, p_reason: reason, p_detail: detail || '' })); },
+    // 차단: 내가 차단한 목록만 보인다 (상대는 차단당한 사실을 알 수 없음)
+    async blocks() { return ok(await sb.from('mg_blocks').select('blocked,created_at').order('created_at', { ascending: false })); },
+    async block(target) { ok(await sb.rpc('mg_block', { p_target: target })); },
+    async unblock(target) { ok(await sb.rpc('mg_unblock', { p_target: target })); },
     async messagesWith(partner, before) {
       let q = sb.from('mg_messages').select('*')
         .or(`and(sender_id.eq.${me.id},recipient_id.eq.${partner}),and(sender_id.eq.${partner},recipient_id.eq.${me.id})`)
@@ -162,16 +166,17 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_messages' }, p => h.messageDelete?.(p.old))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_profiles' }, p => h.profile?.(p.new?.id ? p.new : null))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_couples' }, p => h.couples?.(p))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_pokes', filter: `to_id=eq.${me.id}` }, p => h.poke?.({ from: p.new.from_id }))
         .subscribe();
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
-        .on('broadcast', { event: 'poke' }, ({ payload }) => { if (payload.to === me.id) h.poke?.(payload); })
         .subscribe(async s => { if (s === 'SUBSCRIBED' && !document.hidden) await garden.track({ at: Date.now() }); });
       return {
         // 다른 앱·탭으로 떠나면 접속 표시를 내리고, 돌아오면 다시 올린다
         away() { garden.untrack().catch(() => {}); },
         back() { garden.track({ at: Date.now() }).catch(() => {}); },
-        poke(to, emoji) { garden.send({ type: 'broadcast', event: 'poke', payload: { to, from: me.id, emoji } }); },
+        // 눈뭉치는 받는 사람에게만 가는 기록으로 남긴다 (보낸 사람은 서버가 정함)
+        async poke(to) { ok(await sb.from('mg_pokes').insert({ to_id: to })); },
         stop() { sb.removeChannel(db); sb.removeChannel(garden); },
       };
     },
@@ -238,6 +243,8 @@ export function createDemoApi() {
     { id: 'c2', a: 'u2', b: 'me', status: 'pending', created_at: t(30), accepted_at: null },
   ];
   const reports = [];
+  let blocks = [];
+  const isBlocked = u => blocks.some(b => b.blocked === u);
   let id = 100;
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -265,6 +272,7 @@ export function createDemoApi() {
     async deleteMulti(i) { multi.profiles = multi.profiles.filter(x => x.id !== i); multi.members = multi.members.filter(m => m.profile_id !== i); },
     async letters() { return wait(letters.filter(visible).map(lite)); },
     async sendLetter(l) {
+      if (isBlocked(l.to)) throw new Error('new row violates row-level security policy');
       const nowIso = new Date().toISOString();
       const later = l.deliverAt && new Date(l.deliverAt) > Date.now() + 5000;
       const r = { id: 'l' + id++, sender_id: 'me', recipient_id: l.to, kind: l.kind, body: l.body || null, style: l.style, ink: l.ink || null, created_at: nowIso, read_at: null, deliver_at: later ? l.deliverAt : nowIso, delivered: !later };
@@ -307,6 +315,13 @@ export function createDemoApi() {
     },
     async coupleEnd(cid) { couples = couples.filter(x => !(x.id === cid && [x.a, x.b].includes('me'))); return wait(null, 200); },
     async report(target, reason, detail) { reports.push({ target, reason, detail, at: Date.now() }); return wait(null, 300); },
+    async blocks() { return wait(blocks.map(b => ({ ...b }))); },
+    async block(target) {
+      if (!blocks.some(b => b.blocked === target)) blocks.unshift({ blocked: target, created_at: new Date().toISOString() });
+      couples = couples.filter(c => !([c.a, c.b].includes('me') && [c.a, c.b].includes(target)));
+      return wait(null, 250);
+    },
+    async unblock(target) { blocks = blocks.filter(b => b.blocked !== target); return wait(null, 250); },
     async wrapped(year) {
       const inY = d => new Date(d).getFullYear() === year;
       const L = letters.filter(l => (l.delivered ?? true) && inY(l.deliver_at || l.created_at));
@@ -346,6 +361,7 @@ export function createDemoApi() {
     async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },
     async removeChatImage() {},
     async sendMessage(to, body, img) {
+      if (isBlocked(to)) throw new Error('new row violates row-level security policy');
       const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', image_path: img?.path || null, image_w: img?.w || null, image_h: img?.h || null, created_at: new Date().toISOString(), read_at: null };
       msgs.push(m);
       setTimeout(() => h.message?.(m), 30);
@@ -368,7 +384,7 @@ export function createDemoApi() {
       // 데모: 지우가 20초 뒤 들어왔다가 40초 뒤 나간다
       setTimeout(() => h.presence?.(new Set(['me', 'u1', 'u3', 'u4'])), 20000);
       setTimeout(() => { people.find(p => p.id === 'u4').last_seen_at = new Date().toISOString(); h.presence?.(new Set(['me', 'u1', 'u3'])); }, 40000);
-      return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to }), 1500); }, away() {}, back() {}, stop() {} };
+      return { async poke(to) { if (isBlocked(to)) throw new Error('new row violates row-level security policy'); setTimeout(() => h.poke?.({ from: to }), 1500); }, away() {}, back() {}, stop() {} };
     },
     room(partner, onTyping) {
       const prev = h._typing;
