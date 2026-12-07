@@ -341,6 +341,69 @@ function pick({ title = '', icon = 'check', options = [], value = null, search =
     $('.pick-opt.on', d)?.scrollIntoView({ block: 'center' });
   });
 }
+/* 날짜·시각 고르기 팝업 (휴대폰 기본 달력 대신)
+   pickDateTime({ value: 'YYYY-MM-DDTHH:MM', min: Date, max: Date }) → 'YYYY-MM-DDTHH:MM' / 취소 null */
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+function pickDateTime({ title = '도착할 날짜와 시각', value = '', min = new Date(), max = new Date(Date.now() + 365 * 86400000) } = {}) {
+  return new Promise(resolve => {
+    const ceil5 = d => { const x = new Date(d); x.setSeconds(0, 0); x.setMinutes(Math.ceil(x.getMinutes() / 5) * 5); return x; };
+    let sel = value && !isNaN(new Date(value)) ? new Date(value) : ceil5(new Date(Math.max(min.getTime(), Date.now() + 60 * 60000)));
+    let view = new Date(sel.getFullYear(), sel.getMonth(), 1);
+    const dayStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const d = document.createElement('dialog');
+    d.className = 'ask pick dt';
+    document.body.appendChild(d);
+    const draw = () => {
+      const y = view.getFullYear(), mo = view.getMonth();
+      const first = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate();
+      const canPrev = new Date(y, mo, 0) >= dayStart(min), canNext = new Date(y, mo + 1, 1) <= max;
+      const cells = [];
+      for (let i = 0; i < first; i++) cells.push('<span></span>');
+      for (let n = 1; n <= days; n++) {
+        const day = new Date(y, mo, n), off = day < dayStart(min) || day > max;
+        const on = sel.getFullYear() === y && sel.getMonth() === mo && sel.getDate() === n;
+        const today = dayStart(new Date()).getTime() === day.getTime();
+        const special = (mo === 11 && n === 31) || (mo === 0 && n === 1);
+        cells.push(`<button type="button" class="dt-day ${on ? 'on' : ''} ${today ? 'today' : ''} ${special ? 'special' : ''} ${day.getDay() === 0 ? 'sun' : day.getDay() === 6 ? 'sat' : ''}" data-day="${n}" ${off ? 'disabled' : ''}>${n}</button>`);
+      }
+      const h = sel.getHours(), pm = h >= 12, h12 = h % 12;
+      const mins = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+      if (!mins.includes(sel.getMinutes())) mins.push(sel.getMinutes());
+      const keep = $('.dt-body', d)?.scrollTop || 0;
+      const bad = sel < min ? `지금부터 5분 뒤부터 예약할 수 있어요` : sel > max ? '1년 안으로만 예약할 수 있어요' : '';
+      d.innerHTML = `<div class="ask-in">
+        <div class="pick-head"><span class="ask-ic sm">${ic('calendar', 18)}</span><h3>${esc(title)}</h3><button type="button" class="pick-x" aria-label="닫기">${ic('x', 16)}</button></div>
+        <div class="dt-body">
+          <div class="dt-month"><button type="button" class="pick-x" data-mv="-1" aria-label="이전 달" ${canPrev ? '' : 'disabled'}>‹</button><b>${y}년 ${mo + 1}월</b><button type="button" class="pick-x" data-mv="1" aria-label="다음 달" ${canNext ? '' : 'disabled'}>›</button></div>
+          <div class="dt-grid">${WEEK.map((w, i) => `<i class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</i>`).join('')}${cells.join('')}</div>
+          <div class="dt-label">${ic('clock', 14)} 시각</div>
+          <div class="seg dt-ampm"><button type="button" data-pm="0" class="${pm ? '' : 'on'}">오전</button><button type="button" data-pm="1" class="${pm ? 'on' : ''}">오후</button></div>
+          <div class="dt-chips">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<button type="button" data-h="${x % 12}" class="${x % 12 === h12 ? 'on' : ''}">${x}시</button>`).join('')}</div>
+          <div class="dt-chips">${mins.map(x => `<button type="button" data-m="${x}" class="${x === sel.getMinutes() ? 'on' : ''}">${pad2(x)}분</button>`).join('')}</div>
+        </div>
+        <p class="dt-sum ${bad ? 'bad' : ''}">${bad ? esc(bad) : `<b>${esc(fmtWhen(sel))}</b>에 도착해요`}</p>
+        <div class="ask-acts"><button type="button" class="btn ghost" data-no>취소</button><button type="button" class="btn" data-ok ${bad ? 'disabled' : ''}>이 시각으로</button></div>
+      </div>`;
+      $('.dt-body', d).scrollTop = keep;
+      const set = fn => { const x = new Date(sel); fn(x); sel = x; draw(); };
+      $$('[data-mv]', d).forEach(b => b.addEventListener('click', () => { view = new Date(y, mo + +b.dataset.mv, 1); draw(); }));
+      $$('[data-day]', d).forEach(b => b.addEventListener('click', () => set(x => x.setFullYear(y, mo, +b.dataset.day))));
+      $$('[data-pm]', d).forEach(b => b.addEventListener('click', () => set(x => x.setHours(x.getHours() % 12 + (+b.dataset.pm ? 12 : 0)))));
+      $$('[data-h]', d).forEach(b => b.addEventListener('click', () => set(x => x.setHours(+b.dataset.h + (x.getHours() >= 12 ? 12 : 0)))));
+      $$('[data-m]', d).forEach(b => b.addEventListener('click', () => set(x => x.setMinutes(+b.dataset.m))));
+      $('.pick-head .pick-x', d).addEventListener('click', () => d.close());
+      $('[data-no]', d).addEventListener('click', () => d.close());
+      $('[data-ok]', d).addEventListener('click', () => { result = toLocalInput(sel); d.close(); });
+    };
+    let result = null;
+    const own = lockedY === null; lockScroll();
+    d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    draw();
+    d.showModal();
+    $('[data-ok]', d)?.focus();
+  });
+}
 const pickBtn = (attrs, label, placeholder = false) => `<button type="button" class="input pick-btn ${placeholder ? 'ph' : ''}" ${attrs}><span>${label}</span>${ic('chevron', 16)}</button>`;
 
 /* ================= 푸터: 버전 · 개인정보 ================= */
@@ -358,7 +421,7 @@ function openVersion(e) {
       <li><span class="c tint-lav">${ic('ban', 16)}</span>차단: 대화방 오른쪽 위 버튼이나 신고할 때 함께. 서로 메시지·편지·선물·눈뭉치를 보낼 수 없고 목록에서 숨겨져요. 설정에서 해제</li>
       <li><span class="c tint-butter">${ic('bell', 16)}</span>브라우저 알림: 다른 탭·창을 보고 있어도 새 메시지·편지를 알려 줘요 (설정 → 알림)</li>
       <li><span class="c tint-pink">${ic('mail', 16)}</span>탭 아이콘에 읽지 않은 수 표시</li>
-      <li><span class="c tint-sky">${ic('info', 16)}</span>확인 창을 브라우저 기본 창 대신 정원 안의 팝업으로 (차단, 삭제, 탈퇴 등)</li>
+      <li><span class="c tint-sky">${ic('info', 16)}</span>확인 창과 고르기 칸(지역, 커플 신청 친구, 예약 날짜·시각)을 휴대폰 기본 창 대신 정원 안의 팝업으로</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 눈뭉치 보낸 사람 위조 차단, 실시간 채널은 가입자만, 프로필 사진 주소 제한, 도배 방지</li>
     </ul>
     <details class="ver-old"><summary>version 1.1.0 · 패치 III</summary>
@@ -1156,7 +1219,6 @@ function renderWrite() {
   const isLetter = w.kind === 'letter', hand = isLetter && w.mode === 'hand';
   const styles = isLetter ? Object.entries(PAPERS).map(([k, n]) => `<button type="button" class="chip paper-${k} ${w.style === k ? 'on' : ''}" data-style="${k}"><i></i>${n}</button>`).join('')
     : w.kind === 'flower' ? FLOWER_KEYS.map(k => { const f = FLOWERS[k]; return `<button type="button" class="chip flower-chip ${w.style === k ? 'on' : ''}" data-style="${k}" title="꽃말: ${esc(f.meaning)}">${ic('flower', 15, f.ink)} ${f.name}</button>`; }).join('') : '';
-  const minAt = toLocalInput(new Date(Date.now() + 6 * 60000));
   el.innerHTML = `
     <div class="section-title"><h2>마음 보내기</h2><p>한 해 동안 고마웠던 사람에게</p></div>
     <div class="write-wrap">
@@ -1182,7 +1244,7 @@ function renderWrite() {
           <div class="seg" style="margin:0"><button type="button" data-when="now" class="${w.when === 'now' ? 'on' : ''}">${ic('send', 15)} 지금 보내기</button><button type="button" data-when="later" class="${w.when === 'later' ? 'on' : ''}">${ic('clock', 15)} 예약하기</button></div>
           ${w.when === 'later' ? `<div class="sched-box">
             <div class="chips">${schedulePresets().map(([n, d]) => `<button type="button" class="chip" data-preset="${toLocalInput(d)}">${ic('calendar', 14)} ${n}</button>`).join('')}</div>
-            <input class="input" type="datetime-local" id="wAt" min="${minAt}" value="${esc(w.at)}">
+            ${pickBtn('id="wAt" aria-label="도착할 날짜와 시각 고르기" aria-haspopup="dialog"', w.at ? esc(fmtWhen(new Date(w.at))) : '날짜와 시각 고르기', !w.at)}
             <small id="wAtHint">${w.at ? `${esc(fmtWhen(new Date(w.at)))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'}</small>
           </div>` : ''}
         </div>
@@ -1212,8 +1274,11 @@ function renderWrite() {
   }));
   $$('[data-wmode]', el).forEach(b => b.addEventListener('click', () => { w.mode = b.dataset.wmode; renderWrite(); }));
   $$('[data-when]', el).forEach(b => b.addEventListener('click', () => { w.when = b.dataset.when; renderWrite(); }));
-  const setAt = v => { w.at = v; const i = $('#wAt', el); if (i) i.value = v; $('#wAtHint', el).textContent = v ? `${fmtWhen(new Date(v))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'; };
-  $('#wAt', el)?.addEventListener('input', e => setAt(e.target.value));
+  const setAt = v => { w.at = v; const i = $('#wAt', el); if (i) { i.classList.toggle('ph', !v); $('span', i).textContent = v ? fmtWhen(new Date(v)) : '날짜와 시각 고르기'; } $('#wAtHint', el).textContent = v ? `${fmtWhen(new Date(v))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'; };
+  $('#wAt', el)?.addEventListener('click', async () => {
+    const v = await pickDateTime({ value: w.at, min: new Date(Date.now() + 5 * 60000) });
+    if (v) { setAt(v); $$('[data-preset]', el).forEach(x => x.classList.toggle('on', x.dataset.preset === v)); }
+  });
   $$('[data-preset]', el).forEach(b => b.addEventListener('click', () => { setAt(b.dataset.preset); $$('[data-preset]', el).forEach(x => x.classList.toggle('on', x === b)); }));
   $$('[data-style]', el).forEach(b => b.addEventListener('click', () => {
     w.style = b.dataset.style; $$('[data-style]', el).forEach(x => x.classList.toggle('on', x === b));

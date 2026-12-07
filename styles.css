@@ -499,6 +499,33 @@ button.book-card:hover { transform: translateY(-3px); }
 .pick-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-btn.ph span { color: var(--ink-faint); }
 .pick-btn .si { flex: none; color: var(--ink-faint); }
+/* 날짜·시각 고르기 */
+.dt .ask-in { width: min(420px, 100%); }
+.dt-body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; margin: 0 -4px; padding: 0 4px; }
+.dt-month { display: flex; align-items: center; justify-content: space-between; }
+.dt-month b { font-size: 16px; }
+.dt-month .pick-x { font-size: 20px; line-height: 1; padding: 0; }
+.dt-month .pick-x:disabled { opacity: .3; cursor: default; }
+.dt-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.dt-grid i { font-style: normal; font-size: 12px; color: var(--ink-faint); padding: 2px 0; }
+.dt-grid .sun, .dt-day.sun { color: #e0607f; }
+.dt-grid .sat, .dt-day.sat { color: #5b7fd6; }
+.dt-day { width: 100%; min-width: 0; height: 38px; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; position: relative; }
+.dt-day:hover:not(:disabled) { background: var(--ice); }
+.dt-day.today { box-shadow: inset 0 0 0 1.5px var(--lav-deep); }
+.dt-day.special::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #f0739a; }
+.dt-day.on { background: linear-gradient(135deg, #b9a6f5, #f5a3c2); color: #fff; font-weight: 700; }
+.dt-day:disabled { color: #c9cde0; cursor: default; }
+.dt-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-soft); margin-top: 4px; }
+.dt-body > * { flex: none; }
+.dt-ampm { margin: 0; align-self: flex-start; }
+.dt .ask-acts, .dt .pick-head, .dt-sum { flex: none; }
+.dt-chips { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.dt-chips button { min-width: 0; padding: 8px 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.dt-chips button.on { background: var(--lav); border-color: var(--lav-deep); color: #5b5fb3; font-weight: 700; }
+.dt-sum { margin: 0; text-align: center; font-size: 14px; color: var(--ink-soft); }
+.dt-sum b { color: #5b5fb3; }
+.dt-sum.bad { color: #d6456e; }
 
 /* 버전 */
 .ver-hero { text-align: center; padding: 10px 0 4px; }
