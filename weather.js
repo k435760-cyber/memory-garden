@@ -8,12 +8,20 @@ export const CITIES = {
 export const WX_NAMES = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' };
 export const PHASE_NAMES = { dawn: '새벽', day: '낮', dusk: '노을', night: '밤' };
 const SET_KEY = 'mg-settings', WX_KEY = 'mg-weather';
-const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true, nav: 'side', countdown: true, sound: true, notify: false, notifyPreview: true };
+const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true, nav: 'side', countdown: true, sound: true, notify: false, notifyPreview: true, season: 'auto', theme: 'light' };
 
 export function loadSettings() {
   try { return { ...SET_DEFAULT, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch { return { ...SET_DEFAULT }; }
 }
 export function saveSettings(s) { try { localStorage.setItem(SET_KEY, JSON.stringify(s)); } catch { /* 저장 불가 환경 */ } }
+
+export const SEASON_NAMES = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' };
+/** 계절: 자동이면 한국 시간 기준 달로 (3~5월 봄, 6~8월 여름, 9~11월 가을, 12~2월 겨울) */
+export function seasonOf(set, d = new Date()) {
+  if (SEASON_NAMES[set.season]) return set.season;
+  const m = new Date(d.getTime() + 9 * 3600e3).getUTCMonth() + 1;
+  return m >= 3 && m <= 5 ? 'spring' : m >= 6 && m <= 8 ? 'summer' : m >= 9 && m <= 11 ? 'autumn' : 'winter';
+}
 
 export function phaseOf(set, d = new Date()) {
   if (set.time === 'day') return 'day';
@@ -55,16 +63,23 @@ export function startSkyFx(getState) {
     const y = anyY ? Math.random() * H : -10;
     if (k === 'rain') return { x: Math.random() * W, y, v: 7 + Math.random() * 5, l: 10 + Math.random() * 10 };
     if (k === 'snow') return { x: Math.random() * W, y, v: .5 + Math.random() * 1.1, r: 1.5 + Math.random() * 2.5, w: Math.random() * 6 };
+    if (k === 'petal' || k === 'leaf') return { x: Math.random() * W, y, v: .45 + Math.random() * .7, r: (k === 'leaf' ? 5 : 4) + Math.random() * 3, w: Math.random() * 6, rot: Math.random() * 6, vr: (Math.random() - .5) * .05, c: k === 'leaf' ? ['#f2a65a', '#e8794f', '#f5c45e', '#d9673f'][Math.random() * 4 | 0] : ['#ffc6d9', '#ffb3cc', '#ffe0ea'][Math.random() * 3 | 0] };
+    if (k === 'spark') return { x: Math.random() * W, y: Math.random() * H * .7, f: Math.random() * 6, s: .02 + Math.random() * .03, r: 2 + Math.random() * 2.5 };
     return { x: Math.random() * W, y: H * (.35 + Math.random() * .6), a: Math.random() * 6, s: .2 + Math.random() * .4, f: Math.random() * 6 };
   }
   (function tick() {
     const c = document.getElementById('gardenSky');
     const st = getState();
-    const want = !c ? '' : [st.wx === 'rain' || st.wx === 'snow' ? st.wx : '', st.fireflies ? 'fly' : ''].join('+');
+    // 날씨(비·눈)가 있으면 날씨가 먼저, 없으면 계절 입자(봄 꽃잎, 여름 반짝임, 가을 낙엽, 겨울 가는 눈)
+    const seasonK = { spring: 'petal', summer: 'spark', autumn: 'leaf', winter: 'snow' }[st.season] || '';
+    const sky = st.wx === 'rain' || st.wx === 'snow' ? st.wx : seasonK ? seasonK + '~' : '';
+    const want = !c ? '' : [sky, st.fireflies ? 'fly' : ''].join('+');
     if (c && (c !== canvas || c.clientWidth !== W || want !== kind)) {
       canvas = c; W = c.width = c.clientWidth; H = c.height = c.clientHeight; kind = want;
-      const [w, f] = want.split('+');
-      parts = [...(w ? make(w, w === 'rain' ? Math.round(W / 6) : Math.round(W / 9)).map(p => ({ ...p, k: w })) : []),
+      let [w, f] = want.split('+');
+      const light = w.endsWith('~'); w = w.replace('~', '');
+      const n = !w ? 0 : light ? Math.round(W / (w === 'spark' ? 40 : w === 'snow' ? 30 : 34)) : Math.round(W / (w === 'rain' ? 6 : 9));
+      parts = [...make(w, n).map(p => ({ ...p, k: w })),
         ...(f ? make('fly', 14).map(p => ({ ...p, k: 'fly' })) : [])];
     }
     if (c && !document.hidden && kind) {
@@ -81,6 +96,19 @@ export function startSkyFx(getState) {
           if (p.y > H + 4) Object.assign(p, spawn('snow', false));
           ctx.fillStyle = 'rgba(255,255,255,.95)';
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        } else if (p.k === 'petal' || p.k === 'leaf') {
+          p.y += p.v; p.w += .015; p.x += Math.sin(p.w) * .7 + (p.k === 'leaf' ? -.15 : .1); p.rot += p.vr + Math.sin(p.w) * .01;
+          if (p.y > H + 8 || p.x < -10 || p.x > W + 10) Object.assign(p, spawn(p.k, false));
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.c; ctx.globalAlpha = .85;
+          ctx.beginPath();
+          if (p.k === 'petal') ctx.ellipse(0, 0, p.r, p.r * .62, 0, 0, Math.PI * 2);
+          else { ctx.moveTo(0, -p.r); ctx.quadraticCurveTo(p.r, 0, 0, p.r); ctx.quadraticCurveTo(-p.r, 0, 0, -p.r); }
+          ctx.fill(); ctx.restore();
+        } else if (p.k === 'spark') {
+          p.f += p.s; const a = Math.max(0, Math.sin(p.f));
+          if (p.f > Math.PI * 2) Object.assign(p, spawn('spark', true));
+          ctx.save(); ctx.translate(p.x, p.y); ctx.globalAlpha = a * .9; ctx.fillStyle = '#ffd66b';
+          ctx.beginPath(); for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); ctx.lineTo(0, p.r * 2.2); ctx.lineTo(p.r * .35, p.r * .35); } ctx.fill(); ctx.restore();
         } else {
           p.a += .01 + Math.random() * .02; p.f += .05;
           p.x += Math.cos(p.a) * p.s; p.y += Math.sin(p.a * 1.3) * p.s * .7;

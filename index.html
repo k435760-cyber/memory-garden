@@ -6,11 +6,18 @@
   <title>Memory Garden · 겨울 편지 정원</title>
   <meta name="description" content="2026년의 끝, 고마운 사람에게 편지와 꽃, 무지개, 하트를 보내는 겨울 편지 정원">
   <meta name="theme-color" content="#eef4ff">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Memory Garden">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237b74d6%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%202.5v19M3.8%207.25l16.4%209.5M3.8%2016.75l16.4-9.5%22/%3E%3Cpath%20d%3D%22M9.6%204.2%2012%206.3l2.4-2.1M9.6%2019.8%2012%2017.7l2.4%202.1M4.4%2010.3l3%20.9-.6-3.1M19.6%2013.7l-3-.9.6%203.1M4.4%2013.7l3-.9-.6%203.1M19.6%2010.3l-3%20.9.6-3.1%22/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <script>try{var t=JSON.parse(localStorage.getItem('mg-settings')||'{}').theme;if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}</script>
 </head>
 <body>
   <canvas id="snow" aria-hidden="true"></canvas>
@@ -26,6 +33,7 @@
         <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4 7.1-10 7.1-17.5z"/><path fill="#FBBC05" d="M10.4 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.8-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.4 0-11.7-4.1-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
         Google로 시작하기
       </button>
+      <p id="inviteNote" class="invite-note" hidden>친구의 초대로 왔어요. 로그인하면 서로 팔로우돼요 ❄</p>
       <a class="demo-link" href="?demo=1">로그인 없이 둘러보기</a>
     </div>
   </section>

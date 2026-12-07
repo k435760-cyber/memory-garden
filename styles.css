@@ -186,6 +186,17 @@ main { margin-top: 18px; }
 .theme-mint .ground { background: linear-gradient(180deg, #e0f6ea, #c9ecd9); }
 .theme-lavender .ground { background: linear-gradient(180deg, #ece5ff, #dcd1fb); }
 .theme-honey .ground { background: linear-gradient(180deg, #fff4cf, #ffe6a6); }
+/* 계절: 하늘 빛깔과 땅 가장자리 (입자는 weather.js) */
+.garden { isolation: isolate; }
+.garden::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity .8s; }
+.garden.sky-night::after { opacity: .35; }
+.season-spring::after { background: radial-gradient(110% 70% at 12% 0%, rgba(255, 190, 214, .5), transparent 62%); }
+.season-summer::after { background: radial-gradient(110% 70% at 88% 0%, rgba(255, 232, 150, .5), transparent 60%); }
+.season-autumn::after { background: radial-gradient(110% 70% at 18% 0%, rgba(255, 190, 130, .5), transparent 62%); }
+.season-winter::after { background: radial-gradient(110% 70% at 50% 0%, rgba(214, 232, 255, .55), transparent 62%); }
+.season-spring .ground { box-shadow: inset 0 9px 0 -3px rgba(150, 215, 160, .45); }
+.season-summer .ground { box-shadow: inset 0 11px 0 -3px rgba(108, 201, 140, .5); }
+.season-autumn .ground { box-shadow: inset 0 9px 0 -3px rgba(232, 150, 92, .4); }
 .sky-night .ground { filter: brightness(.72) saturate(.85); }
 .wx-snow .ground { background: linear-gradient(180deg, #ffffff, #eef3fb) !important; box-shadow: 0 -6px 18px rgba(255,255,255,.8); }
 .garden-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
@@ -218,7 +229,9 @@ main { margin-top: 18px; }
 .set-row.col { flex-direction: column; align-items: stretch; }
 .set-row b { display: flex; align-items: center; gap: 6px; }
 .set-row small { display: block; color: var(--ink-faint); font-size: 12px; }
-.set-row .seg { margin: 0; align-self: flex-start; flex-wrap: wrap; }
+.set-row .seg { margin: 0; align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
+.set-row .seg button { white-space: nowrap; }
+@media (max-width: 720px) { .set-row .seg button { padding: 7px 11px; } }
 .switch { position: relative; flex: none; width: 48px; height: 28px; }
 .switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
 .switch i { position: absolute; inset: 0; border-radius: 999px; background: #dfe2f0; transition: background .2s; }
@@ -431,10 +444,67 @@ button.book-card:hover { transform: translateY(-3px); }
 .friend-top b { display: block; }
 .friend-top small { color: var(--ink-faint); font-size: 12px; }
 .friend .bio { font-size: 13px; color: var(--ink-soft); min-height: 20px; margin: 0; }
-.friend-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .mini { border: 0; border-radius: 999px; padding: 6px 10px; font-size: 13px; background: var(--ice); transition: transform .12s; }
 .mini:hover { transform: translateY(-1px) scale(1.04); }
 .mini.pink { background: var(--pink); } .mini.mint { background: var(--mint); } .mini.butter { background: var(--butter); } .mini.lav { background: var(--lav); }
+
+/* ---------- 팔로우 · 친한 친구 · 초대 · 방명록 ---------- */
+.friend-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.friend-bar .search { flex: 1; max-width: 420px; margin: 0; }
+.friend-modes { display: flex; max-width: 100%; }
+.friend-modes button { white-space: nowrap; padding: 7px 13px; }
+.friend-modes small { margin-left: 4px; font-size: 12px; color: var(--ink-faint); font-weight: 400; }
+.kebab { flex: none; width: 38px; height: 38px; border: 0; border-radius: 50%; background: transparent; color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; transition: background .15s, color .15s; }
+.kebab:hover, .kebab:focus-visible { background: var(--ice); color: var(--ink); outline: none; }
+.friend-bar .kebab { width: 44px; height: 44px; background: var(--card); border: 1px solid var(--line); }
+.friend-top .kebab { align-self: flex-start; margin: -4px -6px 0 0; }
+.friend-acts { display: flex; gap: 6px; align-items: center; }
+.friend-acts .btn { flex: 1; }
+.friend-acts .mini { width: 38px; height: 38px; padding: 0; flex: none; }
+.pick-group { margin: 10px 8px 2px; font-size: 12px; font-weight: 700; color: var(--ink-faint); }
+.pick-group:first-child { margin-top: 2px; }
+.friend.is-close { box-shadow: var(--shadow), inset 0 0 0 2px #ffe08a; }
+.friend-top > div { flex: 1; min-width: 0; }
+.friend-top .couple-tag { margin-left: 0; }
+.close-star { display: inline-flex; vertical-align: -1px; margin-left: 3px; color: #f0b429; }
+.close-star .si { fill: #ffd766; }
+.f-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-soft); }
+.f-tag { background: var(--ice); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 3px; }
+.f-tag.mutual { background: var(--pink); color: #c05a82; }
+.pm-ic { width: 34px; height: 34px; border-radius: 12px; background: var(--ice); display: grid; place-items: center; flex: none; color: var(--ink-soft); }
+.pm-ic.danger { background: #ffe3e3; color: #d0516b; }
+.fl-list { display: grid; gap: 4px; max-height: 55vh; overflow-y: auto; }
+.fl-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.fl-row:last-child { border-bottom: 0; }
+.fl-row .avatar { width: 40px; height: 40px; flex: none; }
+.fl-name { flex: 1; min-width: 0; display: grid; }
+.fl-name small { color: var(--ink-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.invite-note { margin: 12px 0 0; background: var(--lav); color: #5b5fb3; border-radius: 14px; padding: 8px 12px; font-size: 14px; }
+.gb-form { display: grid; gap: 6px; margin-bottom: 14px; }
+.gb-form textarea { font-family: var(--hand); font-size: 18px; resize: vertical; min-height: 64px; }
+.gb-form-foot { display: flex; justify-content: space-between; align-items: center; }
+.gb-form-foot small { color: var(--ink-faint); font-size: 12px; }
+.gb-list { display: grid; gap: 10px; max-height: 52vh; overflow-y: auto; overscroll-behavior: contain; }
+.gb-item { display: flex; gap: 10px; align-items: flex-start; background: var(--snow); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
+.gb-item .avatar { width: 36px; height: 36px; font-size: 14px; flex: none; }
+.gb-main { flex: 1; min-width: 0; }
+.gb-head { display: flex; align-items: center; gap: 6px; }
+.gb-head b { font-size: 14px; }
+.gb-head time { font-size: 11.5px; color: var(--ink-faint); flex: 1; }
+.gb-x { border: 0; background: none; color: var(--ink-faint); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+.gb-x:hover { background: var(--ice); color: #d0516b; }
+.gb-main p { margin: 2px 0 0; font-family: var(--hand); font-size: 19px; line-height: 1.35; white-space: pre-wrap; }
+.gb-card h3 { display: flex; align-items: center; gap: 6px; }
+.gb-card h3 small { margin-left: auto; color: var(--ink-faint); font-size: 12px; font-weight: 400; }
+.gb-mini { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+.gb-mini .avatar { width: 28px; height: 28px; font-size: 12px; flex: none; }
+.gb-mini p { margin: 0; font-size: 13px; color: var(--ink-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-mini b { color: var(--ink); }
+@media (max-width: 720px) {
+  .friend-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  .friend-modes button { padding: 7px 2px; font-size: 13px; }
+  .friend-modes small { margin-left: 3px; font-size: 11px; }
+}
 
 /* ---------- Footer ---------- */
 .site-footer { position: relative; z-index: 1; text-align: center; padding: 26px 16px 30px; color: var(--ink-soft); font-size: 14px; }
@@ -494,7 +564,7 @@ button.book-card:hover { transform: translateY(-3px); }
 .pick-opt .avatar { width: 36px; height: 36px; font-size: 14px; flex: none; }
 .pick-txt { flex: 1; min-width: 0; display: grid; }
 .pick-txt b { font-weight: 600; font-size: 15px; }
-.pick-txt small { color: var(--ink-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-txt small { color: var(--ink-faint); font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; }
 .pick-opt[hidden] { display: none; }
 .pick-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; color: var(--ink); }
 .pick-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -579,7 +649,7 @@ button.book-card:hover { transform: translateY(-3px); }
 @media (max-width: 900px) {
   .garden-wrap, .write-wrap { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .stats .recent { grid-column: 1 / -1; }
+  .stats .recent, .stats .gb-card { grid-column: 1 / -1; }
 }
 @media (max-width: 1060px) {
   .topbar { border-radius: 22px; flex-wrap: wrap; padding: 8px 10px 8px 14px; }
@@ -655,7 +725,7 @@ button.book-card:hover { transform: translateY(-3px); }
 
 /* ---------- 좁은 화면에서 가로로 넘치지 않게 ---------- */
 /* 가로 스크롤 목록이 있는 칸이 내용 너비만큼 늘어나 화면 밖으로 밀리던 문제 */
-.write-wrap > *, .garden-wrap > *, .write-form > *, .form-grid > *, .field, .deco-row, .set-row > div, .friend-story, .album-grid > *, .book-grid > * { min-width: 0; }
+.write-wrap > *, .garden-wrap > *, .stats > *, .write-form > *, .form-grid > *, .field, .deco-row, .set-row > div, .friend-story, .album-grid > *, .book-grid > * { min-width: 0; }
 .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .seg::-webkit-scrollbar { display: none; }
 .seg button { flex: none; white-space: nowrap; }
@@ -893,3 +963,76 @@ button.older:disabled { opacity: .7; }
 .timeline::before { content: ''; position: absolute; left: 20px; top: 18px; bottom: 18px; width: 2px; border-radius: 2px; background: linear-gradient(var(--lav), var(--pink)); }
 .timeline li { position: relative; }
 .tl-dot { margin-left: 0; position: relative; z-index: 1; }
+
+/* ---------- 다크 모드 (설정에서만 켜기) ---------- */
+html.dark {
+  color-scheme: dark;
+  --ink: #e6e8fa; --ink-soft: #b7bbe0; --ink-faint: #8e93bd;
+  --snow: #20233f; --ice: #2c315a; --sky: #2e3d68; --pink: #4b3050; --lav: #383368; --mint: #24453d; --butter: #4b4330; --peach: #4b3630; --kakao: #5b5233;
+  --line: rgba(170, 180, 240, .17); --card: rgba(34, 37, 70, .84); --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  --surface: #262a4e;
+}
+html.dark body {
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #2c2758 0%, transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, #3a2440 0%, transparent 55%),
+    radial-gradient(900px 600px at 50% 120%, #1d3a35 0%, transparent 60%),
+    linear-gradient(180deg, #161a33 0%, #1b1d3a 50%, #201b34 100%);
+  background-attachment: fixed;
+}
+html.dark a, html.dark .link-btn:hover { color: #b9adff; }
+html.dark .google-btn, html.dark .btn.ghost, html.dark .sky-chip:hover, html.dark .g-x, html.dark .ink-w, html.dark .story-stats span, html.dark .tl-dot, html.dark .seg button.on, html.dark .envelope .stamp, html.dark .input, html.dark .textarea, html.dark select.input, html.dark .kind, html.dark .chip, html.dark .rp, html.dark .bubble, html.dark .bubble .del, html.dark .composer, html.dark .jump, html.dark .modal-inner, html.dark .radio-cards label, html.dark .ask-in, html.dark .dt-chips button, html.dark .ver-badge span, html.dark .ver-list li, html.dark .pp-table, html.dark .pp-table tbody th, html.dark .pp-inline, html.dark .multi-item, html.dark .bubble.photo .cap, html.dark .attach-menu, html.dark .pp-stack tr, html.dark .wrapped-banner .wb-ic, html.dark .envelope .pinmark, html.dark html.nav-side .sidebar, html.dark .btn.ghost.danger, html.dark .rep-opt, html.dark .rep-opt:has(input:checked), html.dark .rep-block { background: var(--surface); }
+html.dark .topbar, html.dark .envelope .readmark { background: rgba(38, 42, 78, .8); }
+html.dark .sky-chip { background: rgba(38, 42, 78, .72); }
+html.dark .book-card.locked { background: rgba(38, 42, 78, .45); }
+html.dark .seg, html.dark .older { background: rgba(38, 42, 78, .7); }
+html.dark .chat-list, html.dark .row.mine .link-card { background: rgba(38, 42, 78, .55); }
+html.dark .room-head, html.dark .photo-btn { background: rgba(38, 42, 78, .6); }
+html.dark .toast { background: rgba(38, 42, 78, .96); }
+html.dark .typing-slot { background: rgba(38, 42, 78, .92); }
+html.dark .link-card { background: rgba(38, 42, 78, .75); }
+html.dark a, html.dark .tabs button.on .si, html.dark .hero-ic, html.dark small.sched, html.dark .pp-inline summary, html.dark .multi-item.add, html.dark .multi-tag, html.dark .sb-nav button.on .si { color: #c2b8ff; }
+html.dark .ver-list li .c, html.dark .landing h1, html.dark .brand, html.dark .section-title h2, html.dark .album-month, html.dark .invite-note, html.dark .modal h2, html.dark .ask-ic, html.dark .pick-opt.on, html.dark .dt-chips button.on, html.dark .dt-sum b, html.dark .ver-badge, html.dark .toast .e, html.dark .attach-menu span, html.dark .pp-stack td:first-child, html.dark .wrapped-banner b, html.dark .menu-btn, html.dark .gear-btn, html.dark .sb-count { color: #cfc7ff; }
+html.dark .g-x, html.dark .pm-ic.danger, html.dark .gb-x:hover, html.dark .err, html.dark .ask-ic.danger, html.dark .dt-sum.bad, html.dark .btn.ghost.danger { color: #ff9fb6; }
+html.dark .album-box.on span, html.dark .album-pin, html.dark .album-note, html.dark .book-progress b, html.dark .book-mean, html.dark .f-tag.mutual, html.dark .wrapped-banner .wb-go, html.dark .couple-tag { color: #ffb0cc; }
+html.dark .dt-grid .sun, html.dark .dt-day.sun { color: #ffa3b8; }
+html.dark .dt-grid .sat, html.dark .dt-day.sat { color: #9dbaff; }
+html.dark .msg-link { color: #a9b8ff; }
+/* 다크 모드 손질 */
+html.dark .card, html.dark .modal-inner, html.dark .ask-in { border-color: rgba(170, 180, 240, .14); }
+html.dark .modal-inner, html.dark .ask-in, html.dark .sidebar { background: #232747; }
+html.dark .topbar { background: rgba(30, 33, 62, .85); }
+html.dark .btn.ghost.danger { color: #ff9fb6; }
+html.dark .seg button.on { background: #3a3f70; color: var(--ink); }
+html.dark .input::placeholder, html.dark .textarea::placeholder { color: #7d82ac; }
+html.dark .kind.on { background: linear-gradient(160deg, #2d3160, var(--lav)); }
+html.dark .pick-opt.on { color: #d6d0ff; }
+html.dark .f-tag.mutual { color: #ffb6cf; }
+html.dark .invite-note { color: #d6d0ff; }
+html.dark .pm-ic.danger, html.dark .ask-ic.danger { background: #4d2a3a; color: #ff9fb6; }
+html.dark .rep-opt:has(input:checked) { background: #43283a; }
+html.dark .pp-table tbody th { background: #2c3058; }
+html.dark .bubble { box-shadow: none; }
+html.dark .garden { border-color: rgba(170, 180, 240, .14); }
+html.dark .garden:not(.sky-night) { filter: brightness(.9) saturate(.92); }
+html.dark .garden-title { color: #6f6ac3; }
+html.dark .garden.sky-night .garden-title { color: #ecebff; }
+html.dark .garden-sub { color: #6b7299; }
+html.dark .garden.sky-night .garden-sub { color: #c9c8ec; }
+html.dark .sky-chip { background: rgba(255, 255, 255, .72); color: #3a4166; border-color: rgba(255, 255, 255, .9); }
+html.dark .sky-chip:hover { background: #fff; }
+html.dark .wrapped-banner { background: linear-gradient(110deg, #3a3368, #4b3050 60%, #4b4330); }
+html.dark .sb-count { background: linear-gradient(135deg, #383368, #4b3050); }
+html.dark .couples-card { background: linear-gradient(120deg, rgba(38, 42, 78, .85), rgba(75, 48, 80, .85)); }
+html.dark .wrapped-banner .wb-ic, html.dark .ver-badge span { background: #2c315a; }
+/* 편지지는 밝은 종이 그대로, 글씨는 어둡게 */
+html.dark .letter-open, html.dark .envelope, html.dark .ink-pad {
+  --ink: #3a4166; --ink-soft: #6b7299; --ink-faint: #9aa0c0; --line: rgba(120, 132, 190, .18); color: var(--ink);
+}
+html.dark .paper-night.letter-open, html.dark .paper-night.envelope { color: #f3f1ff; }
+html.dark .envelope .stamp, html.dark .envelope .pinmark { background: #fff; }
+html.dark .envelope .readmark { color: #6b7299; }
+html.dark .app::before { background: linear-gradient(to bottom, rgba(26, 28, 56, .97) 0, rgba(26, 28, 56, .94) 62px, rgba(26, 28, 56, 0) 100%); }
+html.dark .album-box { background: rgba(75, 48, 80, .55); }
+html.dark .composer .send { color: #f5efd0; }
+/* ---------- 다크 모드 끝 ---------- */

@@ -112,6 +112,27 @@ export async function createSupabaseApi() {
     async blocks() { return ok(await sb.from('mg_blocks').select('blocked,created_at').order('created_at', { ascending: false })); },
     async block(target) { ok(await sb.rpc('mg_block', { p_target: target })); },
     async unblock(target) { ok(await sb.rpc('mg_unblock', { p_target: target })); },
+    // 팔로우(가입자 모두에게 보임)와 친한 친구(나만 봄)
+    async social() {
+      const [f, c] = await Promise.all([
+        sb.from('mg_follows').select('follower,followee,created_at').limit(20000),
+        sb.from('mg_close_friends').select('friend'),
+      ]);
+      return { follows: ok(f), close: ok(c).map(x => x.friend) };
+    },
+    async follow(id) { ok(await sb.from('mg_follows').insert({ followee: id })); },
+    async unfollow(id) { ok(await sb.from('mg_follows').delete().eq('follower', me.id).eq('followee', id)); },
+    async removeFollower(id) { ok(await sb.from('mg_follows').delete().eq('follower', id).eq('followee', me.id)); },
+    async closeAdd(id) { ok(await sb.from('mg_close_friends').insert({ friend: id })); },
+    async closeRemove(id) { ok(await sb.from('mg_close_friends').delete().eq('owner', me.id).eq('friend', id)); },
+    // 방명록
+    async guestbook(owner) { return ok(await sb.from('mg_guestbook').select('id,owner,author,body,created_at').eq('owner', owner).order('created_at', { ascending: false }).limit(100)); },
+    async guestbookWrite(owner, body) { return ok(await sb.from('mg_guestbook').insert({ owner, body }).select('id,owner,author,body,created_at').single()); },
+    async guestbookDelete(gid) { ok(await sb.from('mg_guestbook').delete().eq('id', gid)); },
+    // 초대 링크
+    async myInvite() { return ok(await sb.rpc('mg_my_invite')); },
+    async invitedCount() { const { count, error } = await sb.from('mg_invited').select('invitee', { count: 'exact', head: true }).eq('inviter', me.id); if (error) throw error; return count || 0; },
+    async useInvite(code) { const r = ok(await sb.rpc('mg_use_invite', { p_code: code })); return r?.[0] || null; },
     async messagesWith(partner, before) {
       let q = sb.from('mg_messages').select('*')
         .or(`and(sender_id.eq.${me.id},recipient_id.eq.${partner}),and(sender_id.eq.${partner},recipient_id.eq.${me.id})`)
@@ -167,6 +188,8 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_profiles' }, p => h.profile?.(p.new?.id ? p.new : null))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_couples' }, p => h.couples?.(p))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_pokes', filter: `to_id=eq.${me.id}` }, p => h.poke?.({ from: p.new.from_id }))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_follows', filter: `followee=eq.${me.id}` }, p => h.follow?.(p.new))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_guestbook', filter: `owner=eq.${me.id}` }, p => h.guestbook?.(p.new))
         .subscribe();
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
@@ -245,6 +268,14 @@ export function createDemoApi() {
   const reports = [];
   let blocks = [];
   const isBlocked = u => blocks.some(b => b.blocked === u);
+  // 데모: 서윤과는 서로 팔로우, 도현이 나를 팔로우, 나는 하린을 팔로우. 서윤은 친한 친구
+  let follows = [['u1', 'me'], ['me', 'u1'], ['u2', 'me'], ['me', 'u3'], ['u1', 'u3'], ['u3', 'u1'], ['u4', 'u1'], ['u2', 'u3']].map(([a, b], i) => ({ follower: a, followee: b, created_at: t(5000 - i * 100) }));
+  let close = ['u1'];
+  let guestbook = [
+    { id: 'g1', owner: 'me', author: 'u1', body: '정원 너무 예쁘다! 올해도 고마웠어 ❄', created_at: t(300) },
+    { id: 'g2', owner: 'me', author: 'u3', body: '꽃 잘 받았어~ 새해 복 많이 받아', created_at: t(2000) },
+    { id: 'g3', owner: 'u1', author: 'u3', body: '서윤아 내일 귤 들고 갈게', created_at: t(900) },
+  ];
   let id = 100;
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -318,10 +349,36 @@ export function createDemoApi() {
     async blocks() { return wait(blocks.map(b => ({ ...b }))); },
     async block(target) {
       if (!blocks.some(b => b.blocked === target)) blocks.unshift({ blocked: target, created_at: new Date().toISOString() });
+      follows = follows.filter(f => !([f.follower, f.followee].includes('me') && [f.follower, f.followee].includes(target)));
+      close = close.filter(v => v !== target);
+      guestbook = guestbook.filter(g => !([g.owner, g.author].includes('me') && [g.owner, g.author].includes(target)));
       couples = couples.filter(c => !([c.a, c.b].includes('me') && [c.a, c.b].includes(target)));
       return wait(null, 250);
     },
     async unblock(target) { blocks = blocks.filter(b => b.blocked !== target); return wait(null, 250); },
+    async social() { return wait({ follows: follows.map(f => ({ ...f })), close: close.slice() }); },
+    async follow(x) {
+      if (isBlocked(x)) throw new Error('new row violates row-level security policy');
+      if (!follows.some(f => f.follower === 'me' && f.followee === x)) follows.push({ follower: 'me', followee: x, created_at: new Date().toISOString() });
+      // 데모: 지우는 팔로우하면 곧 맞팔로우해 준다
+      if (x === 'u4') setTimeout(() => { if (!follows.some(f => f.follower === 'u4' && f.followee === 'me')) { const f = { follower: 'u4', followee: 'me', created_at: new Date().toISOString() }; follows.push(f); h.follow?.(f); } }, 2500);
+      return wait(null, 150);
+    },
+    async unfollow(x) { follows = follows.filter(f => !(f.follower === 'me' && f.followee === x)); return wait(null, 150); },
+    async removeFollower(x) { follows = follows.filter(f => !(f.follower === x && f.followee === 'me')); return wait(null, 150); },
+    async closeAdd(x) { if (!close.includes(x)) close.push(x); return wait(null, 100); },
+    async closeRemove(x) { close = close.filter(v => v !== x); return wait(null, 100); },
+    async guestbook(owner) { return wait(guestbook.filter(g => g.owner === owner && (g.author === 'me' || !isBlocked(g.author))).sort((a, b) => b.created_at.localeCompare(a.created_at)).map(g => ({ ...g }))); },
+    async guestbookWrite(owner, body) {
+      if (isBlocked(owner)) throw new Error('new row violates row-level security policy');
+      const g = { id: 'g' + id++, owner, author: 'me', body: body.trim().slice(0, 200), created_at: new Date().toISOString() };
+      guestbook.push(g);
+      return wait({ ...g }, 200);
+    },
+    async guestbookDelete(gid) { guestbook = guestbook.filter(g => !(g.id === gid && (g.author === 'me' || g.owner === 'me'))); return wait(null, 150); },
+    async myInvite() { return wait('demo1234'); },
+    async invitedCount() { return wait(1); },
+    async useInvite(code) { if (code === 'demo1234') throw new Error('내 초대 링크예요'); return wait({ r_id: 'u2', r_name: '도현', r_new: true }); },
     async wrapped(year) {
       const inY = d => new Date(d).getFullYear() === year;
       const L = letters.filter(l => (l.delivered ?? true) && inY(l.deliver_at || l.created_at));

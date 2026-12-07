@@ -6,7 +6,7 @@ import { enableCopyProtection } from './protect.js';
 import { ic, particle } from './icons.js';
 import { FLOWERS, FLOWER_KEYS } from './flowers.js';
 import { createInkPad, drawInk } from './ink.js';
-import { CITIES, WX_NAMES, PHASE_NAMES, loadSettings, saveSettings, phaseOf, currentWeather, startSkyFx } from './weather.js';
+import { CITIES, WX_NAMES, PHASE_NAMES, loadSettings, saveSettings, phaseOf, seasonOf, SEASON_NAMES, currentWeather, startSkyFx } from './weather.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
@@ -73,12 +73,21 @@ const S = {
   settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
   chat: { partner: null, msgs: [], room: null, typing: false, typingTimer: null, sentTyping: 0 },
   couples: [], blocked: new Set(),
+  social: { follows: [], close: new Set() }, friendMode: 'all', gb: [], inviteCode: null, invited: 0,
   live: null, started: false,
 };
 const person = id => S.people.get(id) || { id, display_name: '알 수 없음', avatar_url: null };
 const isActive = () => S.profile?.status === 'active';
 const isBlocked = id => S.blocked.has(id);
 const others = () => [...S.people.values()].filter(p => p.id !== S.me.id && !isBlocked(p.id));
+// 팔로우·친한 친구
+const followersOf = id => S.social.follows.filter(f => f.followee === id && f.follower !== id && !isBlocked(f.follower) && S.people.has(f.follower)).map(f => f.follower);
+const followingOf = id => S.social.follows.filter(f => f.follower === id && f.followee !== id && !isBlocked(f.followee) && S.people.has(f.followee)).map(f => f.followee);
+const iFollow = id => S.social.follows.some(f => f.follower === S.me.id && f.followee === id);
+const followsMe = id => S.social.follows.some(f => f.follower === id && f.followee === S.me.id);
+const isClose = id => S.social.close.has(id);
+const byClose = list => list.sort((a, b) => (isClose(b.id) - isClose(a.id)) || a.display_name.localeCompare(b.display_name, 'ko'));
+const starMark = id => (isClose(id) ? `<span class="close-star" title="친한 친구">${ic('star', 12)}</span>` : '');
 const shownConvs = () => S.convs.filter(c => !isBlocked(c.partner_id)).sort((a, b) => new Date(b.last_at) - new Date(a.last_at));
 // 차단 등으로 서버가 거절하면 이유를 드러내지 않고 짧게 알린다
 const sendErr = ex => /row-level security|violates/i.test(ex?.message || '') ? '지금은 이 친구에게 보낼 수 없어요' : (ex?.message || String(ex));
@@ -103,6 +112,7 @@ function seenHTML(id, dot = false) {
 function refreshSeen() {
   $$('[data-seen]').forEach(e => { e.innerHTML = seenHTML(e.dataset.seen, !!e.dataset.dot); });
   $$('.avatar[data-uid]').forEach(a => a.classList.toggle('online', S.online.has(a.dataset.uid) && a.dataset.uid !== S.me?.id));
+  $$('[data-online-count]').forEach(e => { e.textContent = others().filter(p => S.online.has(p.id)).length; });
 }
 
 /* ================= 이펙트 ================= */
@@ -138,7 +148,7 @@ function flyEnvelope(fromEl, iconHTML) {
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter', ban: 'lav', bell: 'butter' }[icon] || 'sky';
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter', ban: 'lav', bell: 'butter', userPlus: 'lav', notebook: 'mint', star: 'butter', share: 'sky', download: 'mint' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
@@ -184,6 +194,7 @@ function goTo(go) {
   if (go.t === 'chat') { setTab('chat'); openChat(go.id); }
   else if (go.t === 'letter') openLetter(go.id);
   else if (go.t === 'tab') setTab(go.tab);
+  else if (go.t === 'guestbook') openGuestbook(S.me.id);
 }
 async function notify(title, body, go, tag) {
   if (!S.settings.notify || !notifySupported() || Notification.permission !== 'granted') return;
@@ -197,6 +208,33 @@ async function notify(title, body, go, tag) {
     const n = new Notification(title, opts);
     n.onclick = () => { focus(); n.close(); goTo(go); };
   } catch { /* 이 브라우저에서는 알림을 띄울 수 없음 */ }
+}
+/* ---------- 앱으로 설치 (PWA) ---------- */
+// 설치 안내는 설정 → 화면에서만 보여 준다. 브라우저가 주는 설치 이벤트를 기억해 두었다가 버튼으로 연다.
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const inAppBrowser = () => /KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER\(inapp|DaumApps|everytimeApp/i.test(navigator.userAgent);
+addEventListener('beforeinstallprompt', e => { installEvt = e; drawInstallRow(); });
+addEventListener('appinstalled', () => { installEvt = null; toast('앱으로 설치했어요. 홈 화면이나 바탕화면의 아이콘으로 열 수 있어요', 'download'); drawInstallRow(); });
+function installRowHTML() {
+  let desc, btn = '';
+  if (isStandalone()) desc = '지금 앱으로 열려 있어요';
+  else if (installEvt) { desc = '홈 화면이나 바탕화면에 아이콘을 만들어 앱처럼 열 수 있어요'; btn = `<button type="button" class="btn sm" id="installBtn">${ic('download', 15)} 설치</button>`; }
+  else if (inAppBrowser()) desc = '카카오톡 같은 앱 안의 브라우저에서는 설치할 수 없어요. 메뉴에서 "다른 브라우저로 열기"를 눌러 Chrome이나 Safari로 열어 주세요';
+  else if (isIOS()) desc = 'Safari 아래쪽 공유 버튼을 누르고 "홈 화면에 추가"를 고르면 앱처럼 쓸 수 있어요';
+  else desc = '브라우저 메뉴(⋮)에서 "앱 설치" 또는 "홈 화면에 추가"를 눌러 주세요';
+  return `<div class="set-row" id="installRow"><div><b>${ic('download', 16)} 앱으로 설치</b><small>${desc}</small></div>${btn}</div>`;
+}
+function drawInstallRow() {
+  const row = $('#installRow'); if (!row) return;
+  row.outerHTML = installRowHTML();
+  $('#installBtn')?.addEventListener('click', async () => {
+    const ev = installEvt; if (!ev) return drawInstallRow();
+    try { await ev.prompt(); await ev.userChoice; }
+    catch { toast('브라우저 메뉴(⋮)에서 "앱 설치"를 눌러 주세요', 'download'); }
+    installEvt = null; drawInstallRow();
+  });
 }
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data && 'mgGo' in e.data) goTo(e.data.mgGo); });
 // 탭 아이콘(파비콘)에 읽지 않은 수를 붙인다. 바탕화면에 설치한 앱이면 앱 아이콘 배지도.
@@ -319,7 +357,7 @@ function pick({ title = '', icon = 'check', options = [], value = null, search =
     d.innerHTML = `<div class="ask-in">
         <div class="pick-head"><span class="ask-ic sm">${ic(icon, 18)}</span><h3>${esc(title)}</h3><button type="button" class="pick-x" aria-label="닫기">${ic('x', 16)}</button></div>
         ${search ? '<input class="input" type="search" placeholder="이름으로 찾기" autocomplete="off" aria-label="이름으로 찾기">' : ''}
-        <div class="pick-list" role="listbox">${options.map(o => `<button type="button" role="option" class="pick-opt ${o.v === value ? 'on' : ''}" aria-selected="${o.v === value}" data-v="${esc(o.v)}" data-name="${esc(String(o.label).toLowerCase())}">
+        <div class="pick-list" role="listbox">${options.map(o => `${o.group ? `<p class="pick-group" aria-hidden="true">${esc(o.group)}</p>` : ''}<button type="button" role="option" class="pick-opt ${o.v === value ? 'on' : ''}" aria-selected="${o.v === value}" data-v="${esc(o.v)}" data-name="${esc(String(o.label).toLowerCase())}">
             ${o.html || ''}<span class="pick-txt"><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</span>${o.v === value ? ic('check', 18) : ''}</button>`).join('') || `<p class="note">${esc(empty)}</p>`}
           <p class="note pick-none" hidden>찾는 항목이 없어요</p></div>
       </div>`;
@@ -553,6 +591,14 @@ function applyLayout() {
   document.documentElement.classList.toggle('nav-top', !side);
   if (!side) closeDrawer();
 }
+// 다크 모드: 밝게 · 어둡게 · 기기 설정 따라가기 (설정 메뉴에서만 바꿀 수 있다)
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = S.settings.theme, dark = t === 'dark' || (t === 'system' && darkMQ.matches);
+  document.documentElement.classList.toggle('dark', dark);
+  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1b1d3a' : '#eef4ff');
+}
+darkMQ.addEventListener?.('change', () => S.settings.theme === 'system' && applyTheme());
 function renderSidebar() {
   const sb = $('#sidebar');
   if (!sb || !S.started || !S.me) return;
@@ -611,7 +657,7 @@ function renderPolicyNotice() {
   let seen = false; try { seen = !!localStorage.getItem(key); } catch { /* 무시 */ }
   el.hidden = seen || !CONFIG.POLICY_NOTICE_UNTIL || Date.now() > new Date(CONFIG.POLICY_NOTICE_UNTIL + 'T23:59:59+09:00');
   if (el.hidden) return;
-  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 대화 신고, 차단 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
+  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 신고, 차단, 팔로우, 방명록 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
   $('#pnView', el).addEventListener('click', openPrivacy);
   $('#pnClose', el).addEventListener('click', () => { try { localStorage.setItem(key, '1'); } catch { /* 무시 */ } el.hidden = true; });
 }
@@ -699,11 +745,11 @@ function renderGarden() {
         <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" id="decoReset">${ic('undo', 14)} 자리 정리하기</button><button type="button" class="btn ghost sm" id="decoCancel">취소</button><button type="button" class="btn sm" id="decoDone">${ic('check', 14)} 완료</button></div></div>
     </div>` : ''}
     <div class="garden-wrap">
-      <div class="garden theme-${theme} sky-${phase} wx-${S.wx}${editing ? ' editing' : ''}" id="garden">
+      <div class="garden theme-${theme} sky-${phase} wx-${S.wx} season-${seasonOf(S.settings)}${editing ? ' editing' : ''}" id="garden">
         <span class="celestial" aria-hidden="true">${ic(phase === 'night' ? 'moon' : 'sun', 34)}</span>
         <div class="ground" aria-hidden="true"></div>
         <canvas id="gardenSky" class="garden-sky" aria-hidden="true"></canvas>
-        <div class="garden-title">${esc(S.profile?.display_name || '나')}의 겨울 정원</div>
+        <div class="garden-title">${esc(S.profile?.display_name || '나')}의 ${SEASON_NAMES[seasonOf(S.settings)]} 정원</div>
         <div class="garden-sub">${got.length ? `받은 마음 ${got.length}개가 피어 있어요` : '아직 조용한 정원이에요. 친구에게 먼저 꽃을 건네 볼까요?'}</div>
         <div class="garden-tools">
           <button type="button" class="sky-chip" id="skyChip" title="정원 설정">${ic(wxIcon, 15)} ${skyLabel()}</button>
@@ -717,10 +763,15 @@ function renderGarden() {
           ${recent ? `<ul>${recent}</ul>` : '<p class="empty" style="padding:10px">아직 없어요</p>'}
           <button class="btn sm" data-go="write" style="margin-top:10px;width:100%">${ic('pen', 16)} 마음 보내기</button>
         </div>
+        <div class="card gb-card"><h3>${ic('notebook', 17)} 내 방명록 <small>${S.gb.length ? `${S.gb.length}개` : ''}</small></h3>
+          ${S.gb.filter(g => !isBlocked(g.author)).slice(0, 2).map(g => `<div class="gb-mini">${avatar(person(g.author))}<p><b>${esc(person(g.author).display_name)}</b> ${esc(g.body.length > 40 ? g.body.slice(0, 40) + '…' : g.body)}</p></div>`).join('') || '<p class="note" style="margin:4px 0">아직 남겨진 글이 없어요</p>'}
+          <button class="btn ghost sm" id="gbOpen" style="margin-top:8px;width:100%">${ic('notebook', 15)} 방명록 열기</button>
+        </div>
       </div>
     </div>`;
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
   $('#skyChip', el).addEventListener('click', openSettings);
+  $('#gbOpen', el)?.addEventListener('click', () => openGuestbook(S.me.id));
   $('#wrappedBtn', el)?.addEventListener('click', openWrapped);
   $('#nyLetter', el)?.addEventListener('click', nyLetter);
   if (!editing) {
@@ -784,6 +835,7 @@ function gardenRows() {
     <div class="set-row col"><div><b>${ic('cloud', 16)} 날씨</b><small>비가 오면 꽃에 물방울이, 눈이 오면 겨울 정원이 돼요</small></div>${segRow('weather', [['auto', '실제 날씨'], ['clear', '맑음'], ['rain', '비'], ['snow', '눈']])}</div>
     <div class="set-row col" data-city ${set.weather === 'auto' ? '' : 'hidden'}><div><b>${ic('pin', 16)} 지역</b><small>선택한 도시의 현재 날씨를 Open-Meteo에서 받아와요. 기기의 위치 정보는 사용하지 않아요.</small></div>
       ${pickBtn('data-citysel aria-label="지역" aria-haspopup="listbox"', esc(CITIES[set.city]?.[0] || '서울'))}</div>
+    <div class="set-row col"><div><b>${ic('leaf', 16)} 계절</b><small>자동이면 지금 달에 맞춰 봄·여름·가을·겨울 정원으로 바뀌어요</small></div>${segRow('season', [['auto', '자동'], ['spring', '봄'], ['summer', '여름'], ['autumn', '가을'], ['winter', '겨울']])}</div>
     <div class="set-row col"><div><b>${ic('clock', 16)} 시간</b><small>자동이면 지금 시각에 따라 새벽·낮·노을·밤으로 바뀌어요</small></div>${segRow('time', [['auto', '자동'], ['day', '항상 낮'], ['night', '항상 밤']])}</div>`;
 }
 function bindSettingRows(root) {
@@ -791,7 +843,8 @@ function bindSettingRows(root) {
     saveSettings(S.settings); applyBgSnow();
     if (key === 'nav') applyLayout();
     if (key === 'countdown') { renderSidebar(); $('#nyOverlay').hidden = true; }
-    if (['weather', 'city', 'time', 'fireflies'].includes(key)) refreshSky();
+    if (['weather', 'city', 'time', 'fireflies', 'season'].includes(key)) refreshSky();
+    if (key === 'theme') applyTheme();
   };
   $$('[data-toggle]', root).forEach(c => c.addEventListener('change', async () => {
     if (c.dataset.toggle === 'notify' && c.checked && !(await enableNotify())) { c.checked = false; return; }
@@ -826,9 +879,11 @@ function renderSettings() {
     <div class="section-title"><h2>설정</h2><p>화면, 알림, 정원, 커플 공개, 차단, 계정</p></div>
     <div class="settings-grid">
       <div class="card set-card"><h3>${ic('layers', 18)} 화면</h3><div class="set-list">
+        <div class="set-row col"><div><b>${ic('moon', 16)} 화면 모드</b><small>기기 설정을 고르면 휴대폰·컴퓨터의 다크 모드를 따라가요</small></div>${segRow('theme', [['light', '밝게'], ['dark', '어둡게'], ['system', '기기 설정']])}</div>
         <div class="set-row col"><div><b>${ic('menu', 16)} 메뉴 모양</b><small>사이드바는 휴대폰에서 왼쪽 위 메뉴 버튼으로 열려요</small></div>${segRow('nav', [['side', '사이드바'], ['top', '위쪽 가로 탭']])}</div>
         ${toggleRow('countdown', 'party', '새해 카운트다운', '12월에는 정원과 사이드바에 새해까지 남은 시간이 보여요')}
         ${toggleRow('bgSnow', 'snowflake', '배경 눈 내리기', '화면 전체에 내리는 눈')}
+        ${installRowHTML()}
       </div></div>
       <div class="card set-card"><h3>${ic('bell', 18)} 알림</h3><div class="set-list">
         ${toggleRow('sound', 'sparkle', '알림 소리', '편지·메시지가 오면 작은 종소리가 나요')}
@@ -852,6 +907,7 @@ function renderSettings() {
         <p class="note">문의: ${esc(CONFIG.CONTACT_EMAIL)}</p></div>
     </div>`;
   bindSettingRows(el);
+  drawInstallRow();
   bindCouple($('#coupleCard', el));
   $$('[data-unblock]', el).forEach(b => b.addEventListener('click', () => unblockUser(b.dataset.unblock)));
   $('#sProfile', el).addEventListener('click', openMe);
@@ -929,7 +985,7 @@ async function reloadCouples() {
   S.couples = await api.couples();
   renderSidebar();
   if (S.tab === 'settings') renderSettings();
-  if (S.tab === 'friends') renderFriends();
+  refreshFriends();
 }
 
 /* ================= 대화 신고 ================= */
@@ -1215,7 +1271,7 @@ function schedulePresets() {
 function renderWrite() {
   const el = $('#tab-write');
   const w = S.write;
-  const people = others();
+  const people = byClose(others());
   const isLetter = w.kind === 'letter', hand = isLetter && w.mode === 'hand';
   const styles = isLetter ? Object.entries(PAPERS).map(([k, n]) => `<button type="button" class="chip paper-${k} ${w.style === k ? 'on' : ''}" data-style="${k}"><i></i>${n}</button>`).join('')
     : w.kind === 'flower' ? FLOWER_KEYS.map(k => { const f = FLOWERS[k]; return `<button type="button" class="chip flower-chip ${w.style === k ? 'on' : ''}" data-style="${k}" title="꽃말: ${esc(f.meaning)}">${ic('flower', 15, f.ink)} ${f.name}</button>`; }).join('') : '';
@@ -1225,7 +1281,7 @@ function renderWrite() {
       <form class="card write-form" id="writeForm">
         <div class="field"><span class="label">받는 사람</span>
           ${people.length ? `<input class="input" id="toSearch" placeholder="이름으로 찾기" style="margin-bottom:8px">
-          <div class="recipient-pick" id="rpick">${people.map(p => `<button type="button" class="rp ${w.to === p.id ? 'on' : ''}" data-to="${esc(p.id)}" data-name="${esc(p.display_name.toLowerCase())}">${avatar(p)}<span>${esc(p.display_name)}</span></button>`).join('')}</div>`
+          <div class="recipient-pick" id="rpick">${people.map(p => `<button type="button" class="rp ${w.to === p.id ? 'on' : ''}" data-to="${esc(p.id)}" data-name="${esc(p.display_name.toLowerCase())}">${avatar(p)}<span>${esc(p.display_name)}${starMark(p.id)}</span></button>`).join('')}</div>`
           : '<p class="empty" style="padding:10px">아직 정원에 다른 친구가 없어요. 사이트 주소를 친구에게 알려 주세요!</p>'}
         </div>
         <div class="field"><span class="label">무엇을 보낼까요?</span>
@@ -1676,10 +1732,10 @@ function renderChatListOnly() {
   bindConvList(list);
 }
 function pickFriend() {
-  const people = others();
+  const people = byClose(others());
   const body = openModal(`<h2>누구와 이야기할까요?</h2>
     <input class="input" id="pfq" placeholder="이름으로 찾기" style="margin:6px 0 12px">
-    <div style="display:grid;gap:6px;max-height:50vh;overflow:auto">${people.map(p => `<button class="conv" data-pick="${esc(p.id)}" data-name="${esc(p.display_name.toLowerCase())}">${avatar(p)}<span class="meta"><span class="name">${esc(p.display_name)}</span><span class="last">${esc(p.bio || '')}</span></span></button>`).join('') || '<p class="empty">아직 다른 친구가 없어요</p>'}</div>`);
+    <div style="display:grid;gap:6px;max-height:50vh;overflow:auto">${people.map(p => `<button class="conv" data-pick="${esc(p.id)}" data-name="${esc(p.display_name.toLowerCase())}">${avatar(p)}<span class="meta"><span class="name">${esc(p.display_name)}${starMark(p.id)}</span><span class="last">${esc(p.bio || '')}</span></span></button>`).join('') || '<p class="empty">아직 다른 친구가 없어요</p>'}</div>`);
   $('#pfq', body).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('[data-pick]', body).forEach(b => { b.hidden = q && !b.dataset.name.includes(q); }); });
   $$('[data-pick]', body).forEach(b => b.addEventListener('click', () => { closeModal(); openChat(b.dataset.pick); }));
 }
@@ -1704,6 +1760,9 @@ async function blockUser(id, confirmFirst = true) {
   try {
     await api.block(id);
     S.blocked.add(id);
+    S.social.follows = S.social.follows.filter(f => !([f.follower, f.followee].includes(S.me.id) && [f.follower, f.followee].includes(id)));
+    S.social.close.delete(id);
+    S.gb = S.gb.filter(g => g.author !== id);
     toast(`<b>${esc(n)}</b>님을 차단했어요`, 'ban');
     reloadCouples().catch(() => {});
     render(); renderSidebar();
@@ -1735,41 +1794,242 @@ function multiTag(id) {
   const mp = m && S.multi.profiles.find(p => p.id === m.profile_id);
   return mp ? `<span class="multi-tag" title="이 친구에게는 '${esc(mp.display_name)}' 프로필이 보여요">${ic('layers', 12)} ${esc(mp.display_name)}</span>` : '';
 }
+const FRIEND_MODES = [['all', '전체'], ['close', '친한 친구'], ['following', '팔로잉'], ['followers', '팔로워']];
+const FRIEND_FILTER = { all: () => true, close: p => isClose(p.id), following: p => iFollow(p.id), followers: p => followsMe(p.id) };
 function renderFriends() {
   const el = $('#tab-friends');
-  const q = S.friendQuery.toLowerCase();
-  const list = others().filter(p => !q || p.display_name.toLowerCase().includes(q))
-    .sort((a, b) => (S.online.has(b.id) - S.online.has(a.id)) || a.display_name.localeCompare(b.display_name, 'ko'));
+  const q = S.friendQuery.toLowerCase(), mode = S.friendMode, all = others();
+  const list = all.filter(p => FRIEND_FILTER[mode](p) && (!q || p.display_name.toLowerCase().includes(q)))
+    .sort((a, b) => (isClose(b.id) - isClose(a.id)) || (S.online.has(b.id) - S.online.has(a.id)) || a.display_name.localeCompare(b.display_name, 'ko'));
+  const pairs = S.couples.filter(c => c.status === 'accepted' && S.people.has(c.a) && S.people.has(c.b) && !isBlocked(c.a) && !isBlocked(c.b));
+  const followTag = id => iFollow(id) && followsMe(id) ? `<span class="f-tag mutual">${ic('heart', 11)} 맞팔로우</span>` : followsMe(id) ? '<span class="f-tag">나를 팔로우해요</span>' : '';
+  const emptyText = q ? '찾는 친구가 없어요' : { close: '친구 카드의 ⋮ 메뉴에서 친한 친구로 표시해 보세요. 친한 친구는 나만 볼 수 있어요', following: '아직 팔로우한 친구가 없어요', followers: '아직 나를 팔로우한 친구가 없어요' }[mode] || '아직 다른 친구가 없어요. 초대 링크로 친구를 불러 보세요!';
   el.innerHTML = `
-    <div class="section-title"><h2>정원의 친구들</h2><p>${others().length}명 · 지금 ${others().filter(p => S.online.has(p.id)).length}명이 정원에 있어요</p></div>
-    ${(() => {
-      const pairs = S.couples.filter(c => c.status === 'accepted' && S.people.has(c.a) && S.people.has(c.b));
-      return pairs.length ? `<div class="card couples-card"><h3>${ic('heart', 18, '#f0739a')} 정원의 커플</h3><ul>${pairs.map(c => `<li><span class="pair">${avatar(person(c.a))}${avatar(person(c.b))}</span><span>${andName(person(c.a).display_name)} <b>${esc(person(c.b).display_name)}</b>님이 커플이에요</span></li>`).join('')}</ul></div>` : '';
-    })()}
-    <input class="input search" id="fq" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}">
+    <div class="section-title"><h2>정원의 친구들</h2><p>${all.length}명 · 지금 <span data-online-count>${all.filter(p => S.online.has(p.id)).length}</span>명이 정원에 있어요</p></div>
+    ${pairs.length ? `<div class="card couples-card"><h3>${ic('heart', 18, '#f0739a')} 정원의 커플</h3><ul>${pairs.map(c => `<li><span class="pair">${avatar(person(c.a))}${avatar(person(c.b))}</span><span>${andName(person(c.a).display_name)} <b>${esc(person(c.b).display_name)}</b>님이 커플이에요</span></li>`).join('')}</ul></div>` : ''}
+    <div class="friend-bar">
+      <input class="input search" id="fq" type="search" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}" aria-label="이름으로 찾기">
+      <button type="button" class="kebab" id="friendsMore" title="친구 초대 · 내 방명록 · 팔로워" aria-label="친구 메뉴">${ic('more', 20)}</button>
+    </div>
+    <div class="seg friend-modes">${FRIEND_MODES.map(([k, n]) => `<button type="button" data-fmode="${k}" class="${mode === k ? 'on' : ''}" aria-pressed="${mode === k}">${n}<small>${all.filter(FRIEND_FILTER[k]).length}</small></button>`).join('')}</div>
     ${list.length ? `<div class="friends">${list.map(p => `
-      <div class="card friend">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div></div>
+      <div class="card friend ${isClose(p.id) ? 'is-close' : ''}">
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
+          <button type="button" class="kebab" data-a="more" data-id="${esc(p.id)}" title="더 보기" aria-label="${esc(p.display_name)}님 메뉴">${ic('more', 20)}</button></div>
         <p class="bio">${esc(p.bio || '')}</p>
-        <div class="friend-actions">
-          <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">${ic('mail', 15, GIFTS.letter.color)} 편지</button>
-          <button class="mini butter" data-a="chat" data-id="${esc(p.id)}">${ic('chat', 15)} 대화</button>
-          <button class="mini pink" data-a="flower" data-id="${esc(p.id)}" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button>
-          <button class="mini" data-a="rainbow" data-id="${esc(p.id)}" title="무지개 보내기" aria-label="무지개 보내기">${ic('rainbow', 16, GIFTS.rainbow.color)}</button>
-          <button class="mini pink" data-a="heart" data-id="${esc(p.id)}" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button>
-          <button class="mini mint" data-a="poke" data-id="${esc(p.id)}" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 16, '#4fae86')}</button>
+        <div class="f-meta"><span>팔로워 <b>${followersOf(p.id).length}</b> · 팔로잉 <b>${followingOf(p.id).length}</b></span>${followTag(p.id)}</div>
+        <div class="friend-acts">
+          <button type="button" class="btn sm ${iFollow(p.id) ? 'ghost' : ''}" data-a="follow" data-id="${esc(p.id)}">${iFollow(p.id) ? `${ic('userCheck', 15)} 팔로잉` : `${ic('userPlus', 15)} ${followsMe(p.id) ? '맞팔로우' : '팔로우'}`}</button>
+          <button type="button" class="mini lav" data-a="letter" data-id="${esc(p.id)}" title="편지 쓰기" aria-label="${esc(p.display_name)}님에게 편지 쓰기">${ic('mail', 17, GIFTS.letter.color)}</button>
+          <button type="button" class="mini butter" data-a="chat" data-id="${esc(p.id)}" title="대화하기" aria-label="${esc(p.display_name)}님과 대화하기">${ic('chat', 17)}</button>
         </div>
-      </div>`).join('')}</div>` : `<div class="empty card"><b>${ic('users', 40)}</b>${q ? '찾는 친구가 없어요' : '아직 다른 친구가 없어요. 주소를 공유해 친구를 초대해 보세요!'}
-        <br><button class="btn sm" style="margin-top:12px" id="shareBtn">${ic('link', 15)} 초대 링크 복사</button></div>`}`;
+      </div>`).join('')}</div>` : `<div class="empty card"><b>${ic('users', 40)}</b>${esc(emptyText)}
+        ${mode === 'all' && !q ? `<br><button class="btn sm" style="margin-top:12px" data-inv="copy">${ic('link', 15)} 초대 링크 복사</button>` : ''}</div>`}`;
   const fq = $('#fq', el);
-  fq.addEventListener('input', () => { S.friendQuery = fq.value; const pos = fq.selectionStart; renderFriends(); const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); });
-  $('#shareBtn', el)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('주소를 복사했어요', 'link'); } catch { ask({ title: '주소를 복사해 주세요', text: '아래 주소를 길게 눌러 복사해 친구에게 보내 주세요.', icon: 'link', alert: true, ok: '닫기', input: { value: location.origin + location.pathname, readonly: true } }); } });
+  fq.addEventListener('input', () => { S.friendQuery = fq.value; refreshFriends(); });
+  $$('[data-fmode]', el).forEach(b => b.addEventListener('click', () => { S.friendMode = b.dataset.fmode; renderFriends(); }));
+  $$('[data-inv]', el).forEach(b => b.addEventListener('click', () => shareInvite(b.dataset.inv)));
+  $('#friendsMore', el).addEventListener('click', friendsMenu);
   $$('[data-a]', el).forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.id, a = b.dataset.a;
     if (a === 'letter') { S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); }
     else if (a === 'chat') openChat(id);
-    else if (a === 'poke') poke(id, b);
-    else quickGift(id, a, b);
+    else if (a === 'follow') toggleFollow(id);
+    else if (a === 'more') friendMenu(id, b);
+  }));
+}
+
+// 친구들 탭을 보고 있을 때만 다시 그린다. 이름 찾기 칸의 글자와 커서는 그대로
+function refreshFriends() {
+  if (S.tab !== 'friends') return;
+  const pos = document.activeElement?.id === 'fq' ? $('#fq').selectionStart : null;
+  renderFriends();
+  if (pos !== null) { const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); }
+}
+
+/* ================= 팔로우 · 친한 친구 · 초대 ================= */
+async function reloadSocial() {
+  try {
+    const s = await api.social();
+    S.social = { follows: s.follows, close: new Set(s.close) };
+    refreshFriends();
+  } catch { /* 다음 기회에 */ }
+}
+async function toggleClose(id) {
+  const on = isClose(id), n = person(id).display_name;
+  try {
+    if (on) { await api.closeRemove(id); S.social.close.delete(id); toast(`<b>${esc(n)}</b>님을 친한 친구에서 뺐어요`, 'star'); }
+    else { await api.closeAdd(id); S.social.close.add(id); toast(`<b>${esc(n)}</b>님을 친한 친구로 표시했어요 (나만 보여요)`, 'star'); }
+    refreshFriends();
+  } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+}
+async function toggleFollow(id) {
+  const n = person(id).display_name;
+  if (!isActive()) return toast('법정대리인 동의가 확인되면 팔로우할 수 있어요', 'moon');
+  try {
+    if (iFollow(id)) {
+      if (!(await ask({ title: `${n}님 팔로우를 취소할까요?`, icon: 'userCheck', ok: '팔로우 취소', cancel: '그대로 두기' }))) return;
+      await api.unfollow(id);
+      S.social.follows = S.social.follows.filter(f => !(f.follower === S.me.id && f.followee === id));
+    } else {
+      await api.follow(id);
+      S.social.follows.push({ follower: S.me.id, followee: id, created_at: new Date().toISOString() });
+      toast(`<b>${esc(n)}</b>님을 팔로우했어요`, 'userPlus');
+    }
+    refreshFriends();
+    if (modal.open && $('#flList')) drawFollowList();
+  } catch (ex) { toast(esc(sendErr(ex)), 'alert'); }
+}
+const menuIc = (icon, color, cls = '') => `<span class="pm-ic ${cls}">${ic(icon, 18, color)}</span>`;
+// 친구 카드 ⋮: 선물·방명록·친한 친구·팔로워·신고·차단을 한곳에
+async function friendMenu(id, anchor) {
+  const n = person(id).display_name;
+  const v = await pick({ title: n, icon: 'user', options: [
+    { group: '마음 보내기', v: 'flower', label: '꽃 보내기', html: menuIc('flower', GIFTS.flower.color) },
+    { v: 'rainbow', label: '무지개 보내기', html: menuIc('rainbow', GIFTS.rainbow.color) },
+    { v: 'heart', label: '하트 보내기', html: menuIc('heart', GIFTS.heart.color) },
+    { v: 'poke', label: '눈뭉치 던지기', sub: S.online.has(id) ? '지금 정원에 있어요' : '정원에 있을 때만 던질 수 있어요', html: menuIc('snowflake', '#4fae86') },
+    { group: '친구', v: 'guestbook', label: '방명록', sub: `${n}님에게 한마디 남기기`, html: menuIc('notebook') },
+    { v: 'follows', label: '팔로워 · 팔로잉 보기', html: menuIc('users') },
+    { v: 'close', label: isClose(id) ? '친한 친구에서 빼기' : '친한 친구로 표시', sub: '나만 볼 수 있어요', html: menuIc('star', '#f0b429') },
+    ...(followsMe(id) ? [{ v: 'unfollower', label: '팔로워에서 삭제', sub: '상대에게 알리지 않아요', html: menuIc('x') }] : []),
+    { group: '관리', v: 'report', label: '대화 신고', html: menuIc('flag') },
+    { v: 'block', label: isBlocked(id) ? '차단 해제' : '차단하기', sub: '상대에게 알리지 않아요', html: menuIc('ban', null, 'danger') },
+  ] });
+  if (!v) return;
+  if (GIFTS[v]) quickGift(id, v, anchor);
+  else if (v === 'poke') poke(id, anchor);
+  else if (v === 'guestbook') openGuestbook(id);
+  else if (v === 'follows') openFollowList(id, 'followers');
+  else if (v === 'close') toggleClose(id);
+  else if (v === 'report') openReport(id);
+  else if (v === 'block') (isBlocked(id) ? unblockUser(id) : blockUser(id));
+  else if (v === 'unfollower') {
+    if (!(await ask({ title: `${n}님을 팔로워에서 삭제할까요?`, text: '상대에게는 알리지 않아요. 상대가 다시 팔로우할 수는 있어요.', icon: 'users', ok: '삭제', danger: true }))) return;
+    try { await api.removeFollower(id); S.social.follows = S.social.follows.filter(f => !(f.follower === id && f.followee === S.me.id)); refreshFriends(); toast('팔로워에서 삭제했어요', 'check'); }
+    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }
+}
+// 친구들 탭 위 ⋮: 초대 링크 · 내 방명록 · 내 팔로워 · 차단 관리
+async function friendsMenu() {
+  const v = await pick({ title: '친구 메뉴', icon: 'users', options: [
+    { group: '친구 초대', v: 'copy', label: '초대 링크 복사', sub: `이 링크로 들어온 친구와는 서로 팔로우돼요${S.invited ? ` · 지금까지 ${S.invited}명` : ''}`, html: menuIc('link') },
+    ...(navigator.share ? [{ v: 'share', label: '초대 링크 보내기', sub: '카카오톡·문자 등으로 공유해요', html: menuIc('share') }] : []),
+    { group: '나', v: 'gb', label: '내 방명록', sub: S.gb.length ? `글 ${S.gb.length}개` : '아직 남겨진 글이 없어요', html: menuIc('notebook') },
+    { v: 'followers', label: `내 팔로워 ${followersOf(S.me.id).length}명`, html: menuIc('users') },
+    { v: 'following', label: `내 팔로잉 ${followingOf(S.me.id).length}명`, html: menuIc('userCheck') },
+    { v: 'blocked', label: '차단한 친구 관리', sub: S.blocked.size ? `${S.blocked.size}명` : '설정에서 해제할 수 있어요', html: menuIc('ban') },
+  ] });
+  if (v === 'copy' || v === 'share') shareInvite(v);
+  else if (v === 'gb') openGuestbook(S.me.id);
+  else if (v === 'followers' || v === 'following') openFollowList(S.me.id, v);
+  else if (v === 'blocked') { setTab('settings'); requestAnimationFrame(() => $('#blockCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }
+}
+let flState = null;
+function openFollowList(id, tab = 'followers') {
+  flState = { id, tab };
+  const who = id === S.me.id ? '나' : person(id).display_name;
+  const body = openModal(`<h2>${ic('users', 22)} ${esc(who)}${id === S.me.id ? '의' : '님의'} 친구</h2>
+    <div class="seg" id="flSeg" style="margin:4px 0 12px"><button type="button" data-flt="followers">팔로워</button><button type="button" data-flt="following">팔로잉</button></div>
+    <div id="flList" class="fl-list"></div>`, { onClose: () => { flState = null; } });
+  $$('[data-flt]', body).forEach(b => b.addEventListener('click', () => { flState.tab = b.dataset.flt; drawFollowList(); }));
+  drawFollowList();
+}
+function drawFollowList() {
+  const box = $('#flList'); if (!box || !flState) return;
+  const { id, tab } = flState;
+  $$('#flSeg [data-flt]').forEach(b => b.classList.toggle('on', b.dataset.flt === tab));
+  const ids = (tab === 'followers' ? followersOf(id) : followingOf(id)).sort((a, b) => person(a).display_name.localeCompare(person(b).display_name, 'ko'));
+  box.innerHTML = ids.length ? ids.map(u => { const p = person(u); return `<div class="fl-row">${avatar(p)}<span class="fl-name"><b>${esc(u === S.me.id ? p.display_name + ' (나)' : p.display_name)}</b>${starMark(u)}<small>${esc(p.bio || '')}</small></span>
+      ${u === S.me.id ? '' : `<button type="button" class="btn sm ${iFollow(u) ? 'ghost' : ''}" data-flf="${esc(u)}">${iFollow(u) ? '팔로잉' : followsMe(u) ? '맞팔로우' : '팔로우'}</button>`}</div>`; }).join('')
+    : `<p class="empty">${tab === 'followers' ? '아직 팔로워가 없어요' : '아직 팔로우한 친구가 없어요'}</p>`;
+  $$('[data-flf]', box).forEach(b => b.addEventListener('click', () => toggleFollow(b.dataset.flf)));
+}
+async function inviteLink() {
+  S.inviteCode ||= await api.myInvite();
+  return location.origin + location.pathname + '?invite=' + encodeURIComponent(S.inviteCode);
+}
+async function shareInvite(how) {
+  if (!isActive()) return toast('법정대리인 동의가 확인되면 친구를 초대할 수 있어요', 'moon');
+  let url;
+  try { url = await inviteLink(); } catch (ex) { return toast('초대 링크를 만들지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  if (how === 'share' && navigator.share) {
+    try { await navigator.share({ title: 'Memory Garden', text: '겨울 편지 정원에서 같이 편지 주고받자!', url }); } catch { /* 공유 취소 */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(url); toast('초대 링크를 복사했어요. 이 링크로 들어온 친구와는 서로 팔로우돼요', 'link'); }
+  catch { ask({ title: '초대 링크', text: '아래 주소를 길게 눌러 복사해 친구에게 보내 주세요.', icon: 'link', alert: true, ok: '닫기', input: { value: url, readonly: true } }); }
+}
+// 초대 링크로 들어왔으면 로그인 뒤 한 번 쓴다. 미리보기나 동의 대기 중이면 다음 접속까지 그대로 둔다
+function useStoredInvite() {
+  let code = null;
+  try { code = localStorage.getItem('mg-invite'); } catch { /* 저장소 없음 */ }
+  if (!code || api.demo || !isActive()) return;
+  const forget = () => { try { localStorage.setItem('mg-invite', ''); } catch { /* 저장소 없음 */ } };
+  api.useInvite(code).then(r => {
+    forget();
+    if (!r) return;
+    reloadSocial();
+    setTimeout(() => toast(r.r_new ? `<b>${esc(r.r_name)}</b>님의 초대로 왔어요. 서로 팔로우했어요` : `<b>${esc(r.r_name)}</b>님과 서로 팔로우했어요`, 'userPlus', () => setTab('friends')), 900);
+  }).catch(ex => {
+    const m = ex.message || String(ex);
+    if (/올바르지|내 초대/.test(m)) forget(); // 다시 해도 안 되는 경우만 잊는다
+    if (!/내 초대/.test(m)) toast('초대 링크를 쓰지 못했어요: ' + esc(m), 'alert');
+  });
+}
+
+/* ================= 방명록 ================= */
+// 친구의 방명록에 짧은 글을 남긴다. 정원의 모든 친구가 볼 수 있고, 쓴 사람과 방명록 주인이 지울 수 있다.
+let gbOwner = null, gbList = [];
+async function openGuestbook(owner) {
+  gbOwner = owner; gbList = [];
+  const mine = owner === S.me.id, p = person(owner);
+  const canWrite = !mine && !isBlocked(owner);
+  const body = openModal(`
+    <h2>${ic('notebook', 22)} ${mine ? '내 방명록' : `${esc(p.display_name)}님의 방명록`}</h2>
+    <p class="note" style="margin:0 0 12px">${mine ? '친구들이 남긴 글이에요. 정원의 모든 친구가 볼 수 있어요.' : '정원의 모든 친구가 볼 수 있어요. 쓴 글은 나와 방명록 주인이 지울 수 있어요.'}</p>
+    ${canWrite ? `<form class="gb-form" id="gbForm">
+        <textarea class="textarea" id="gbText" maxlength="200" rows="2" placeholder="${esc(p.display_name)}님에게 한마디 남겨 주세요" ${isActive() ? '' : 'disabled'}></textarea>
+        <div class="gb-form-foot"><small id="gbCount">0 / 200</small><button class="btn sm" id="gbSend" disabled>${ic('pen', 14)} 남기기</button></div>
+      </form>` : ''}
+    <div class="gb-list" id="gbList"><p class="empty">불러오는 중…</p></div>`, { onClose: () => { gbOwner = null; } });
+  const t = $('#gbText', body), send = $('#gbSend', body);
+  t?.addEventListener('input', () => { $('#gbCount', body).textContent = `${t.value.length} / 200`; send.disabled = !t.value.trim(); });
+  $('#gbForm', body)?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = t.value.trim(); if (!v) return;
+    send.disabled = true;
+    try {
+      const row = await api.guestbookWrite(owner, v);
+      gbList.unshift(row); t.value = ''; $('#gbCount', body).textContent = '0 / 200';
+      drawGuestbook(); toast(`<b>${esc(p.display_name)}</b>님 방명록에 남겼어요`, 'notebook');
+    } catch (ex) { toast('남기지 못했어요: ' + esc(sendErr(ex)), 'alert'); send.disabled = false; }
+  });
+  try { gbList = await api.guestbook(owner); } catch (ex) { gbList = []; toast('방명록을 불러오지 못했어요', 'alert'); }
+  if (mine) { S.gb = gbList.slice(); if (S.tab === 'garden') renderGarden(); }
+  drawGuestbook();
+}
+function drawGuestbook() {
+  const box = $('#gbList'); if (!box) return;
+  const list = gbList.filter(g => g.author === S.me.id || !isBlocked(g.author));
+  box.innerHTML = list.length ? list.map(g => {
+    const a = person(g.author), mineA = g.author === S.me.id, mineO = g.owner === S.me.id;
+    return `<div class="gb-item">${avatar(a)}<div class="gb-main"><div class="gb-head"><b>${esc(a.display_name)}</b><time>${ago(g.created_at)}</time>
+        ${mineA || mineO ? `<button type="button" class="gb-x" data-gbdel="${esc(g.id)}" title="지우기" aria-label="지우기">${ic('trash', 14)}</button>` : ''}
+        ${mineO && !mineA ? `<button type="button" class="gb-x" data-gbblock="${esc(g.author)}" title="차단하기" aria-label="${esc(a.display_name)}님 차단">${ic('ban', 14)}</button>` : ''}</div>
+      <p>${linkify(g.body)}</p></div></div>`;
+  }).join('') : `<p class="empty">${gbOwner === S.me.id ? '아직 남겨진 글이 없어요. 친구에게 방명록을 알려 주세요!' : '아직 남겨진 글이 없어요. 첫 글을 남겨 볼까요?'}</p>`;
+  $$('[data-gbdel]', box).forEach(b => b.addEventListener('click', async () => {
+    if (!(await ask({ title: '이 글을 지울까요?', text: '방명록에서 사라지고 되돌릴 수 없어요.', icon: 'trash', ok: '지우기', danger: true }))) return;
+    try {
+      await api.guestbookDelete(b.dataset.gbdel);
+      gbList = gbList.filter(g => g.id !== b.dataset.gbdel);
+      if (gbOwner === S.me.id) { S.gb = gbList.slice(); if (S.tab === 'garden') renderGarden(); }
+      drawGuestbook();
+    } catch (ex) { toast('지우지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  }));
+  $$('[data-gbblock]', box).forEach(b => b.addEventListener('click', async () => {
+    if (await blockUser(b.dataset.gbblock)) { gbList = gbList.filter(g => g.author !== b.dataset.gbblock); drawGuestbook(); }
   }));
 }
 
@@ -1902,7 +2162,7 @@ function openMultiEditor(mp) {
       try {
         await api.deleteMulti(draft.id);
         if (myUpload(mp?.avatar_url)) api.removeAvatar(mp.avatar_url).catch(() => {});
-        S.multi = await api.multi(); openMe(); toast('멀티프로필을 삭제했어요', 'trash'); if (S.tab === 'friends') renderFriends();
+        S.multi = await api.multi(); openMe(); toast('멀티프로필을 삭제했어요', 'trash'); refreshFriends();
       } catch (ex) { $('#xErr', body).textContent = ex.message; }
     });
     $('#xSave', body).addEventListener('click', async e => {
@@ -1913,7 +2173,7 @@ function openMultiEditor(mp) {
       try {
         await api.saveMulti({ ...draft, display_name: name, bio: draft.bio.trim() }, [...chosen]);
         if (mp && myUpload(mp.avatar_url) && mp.avatar_url !== draft.avatar_url) api.removeAvatar(mp.avatar_url).catch(() => {});
-        S.multi = await api.multi(); openMe(); toast('멀티프로필을 저장했어요', 'layers'); if (S.tab === 'friends') renderFriends();
+        S.multi = await api.multi(); openMe(); toast('멀티프로필을 저장했어요', 'layers'); refreshFriends();
       } catch (ex) { e.currentTarget.disabled = false; $('#xErr', body).textContent = '저장하지 못했어요: ' + (ex.message || ex); }
     });
   };
@@ -2009,6 +2269,28 @@ async function goLive() {
       }
       reloadCouples().catch(() => {});
     },
+    follow(f) {
+      if (f.followee !== S.me.id || isBlocked(f.follower)) return;
+      if (S.social.follows.some(x => x.follower === f.follower && x.followee === f.followee)) return;
+      S.social.follows.push(f);
+      if (!S.people.has(f.follower)) refreshPeople();
+      const n = person(f.follower).display_name;
+      chime();
+      toast(`<b>${esc(n)}</b>님이 나를 팔로우했어요${iFollow(f.follower) ? '' : '<br><small>눌러서 맞팔로우하기</small>'}`, 'userPlus', () => { if (!iFollow(f.follower)) toggleFollow(f.follower); else setTab('friends'); });
+      notify('새 팔로워', `${n}님이 나를 팔로우했어요`, { t: 'tab', tab: 'friends' }, 'follow');
+      refreshFriends();
+    },
+    guestbook(g) {
+      if (isBlocked(g.author) || S.gb.some(x => x.id === g.id)) return;
+      S.gb.unshift(g);
+      if (gbOwner === S.me.id && !gbList.some(x => x.id === g.id)) { gbList.unshift(g); drawGuestbook(); }
+      if (!S.people.has(g.author)) refreshPeople();
+      const n = person(g.author).display_name;
+      chime();
+      toast(`<b>${esc(n)}</b>님이 방명록을 남겼어요<br>${esc(g.body.slice(0, 50))}`, 'notebook', () => openGuestbook(S.me.id));
+      notify(`${n}님의 방명록`, g.body.slice(0, 100), { t: 'guestbook' }, 'guestbook');
+      if (S.tab === 'garden' && !S.editing) renderGarden();
+    },
     poke(pl) {
       if (isBlocked(pl.from)) return;
       chime();
@@ -2042,8 +2324,12 @@ async function start() {
     // 꾸미기·앨범은 없어도 정원은 열리도록 따로 불러온다
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
-    api.multi().then(m => { S.multi = m; if (S.tab === 'friends') renderFriends(); }).catch(() => {});
+    api.multi().then(m => { S.multi = m; refreshFriends(); }).catch(() => {});
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
+    reloadSocial();
+    api.guestbook(S.me.id).then(g => { S.gb = g; if (S.tab === 'garden' && !S.editing) renderGarden(); }).catch(() => {});
+    api.invitedCount().then(n => { S.invited = n; }).catch(() => {});
+    useStoredInvite();
     api.couples().then(c => {
       S.couples = c; renderSidebar(); if (S.tab === 'friends' || S.tab === 'settings') render();
       const inc = incomingCouples();
@@ -2060,7 +2346,7 @@ async function start() {
     goLive().catch(e => console.warn('realtime', e));
     if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
-    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); } }, 5 * 60 * 1000);
+    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); } }, 5 * 60 * 1000);
     setInterval(refreshSeen, 30 * 1000); // '3분 전' 같은 글자를 계속 맞춘다
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
@@ -2096,14 +2382,23 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 async function init() {
-  applyLayout();
+  applyLayout(); applyTheme();
+  ensureSW();
   snow();
   applyBgSnow();
-  startSkyFx(() => ({ wx: S.wx, fireflies: S.settings.fireflies && phaseOf(S.settings) === 'night' }));
+  startSkyFx(() => ({ wx: S.wx, season: seasonOf(S.settings), fireflies: S.settings.fireflies && phaseOf(S.settings) === 'night' }));
   $$('[data-ic]').forEach(e => { e.outerHTML = ic(e.dataset.ic, 19); });
   let lastWarn = 0;
   enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', 'lock'); } });
   const demo = new URLSearchParams(location.search).has('demo');
+  // 초대 링크(?invite=코드)로 들어오면 로그인 뒤에 쓸 수 있게 기억해 두고 주소에서는 지운다
+  const inv = new URLSearchParams(location.search).get('invite');
+  if (inv && /^[a-z0-9]{8}$/i.test(inv)) {
+    try { localStorage.setItem('mg-invite', inv.toLowerCase()); } catch { /* 저장소 없음 */ }
+    const u = new URL(location.href); u.searchParams.delete('invite');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+  }
+  try { if (localStorage.getItem('mg-invite')) $('#inviteNote').hidden = false; } catch { /* 저장소 없음 */ }
   // 미리보기에서만: ?ny=초 로 새해 카운트다운을 미리 볼 수 있다
   const nyT = +new URLSearchParams(location.search).get('ny');
   if (demo && nyT > 0) S.nyTest = Date.now() + nyT * 1000;

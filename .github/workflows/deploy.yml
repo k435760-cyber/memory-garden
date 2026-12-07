@@ -27,8 +27,10 @@ jobs:
       - name: Collect site files
         run: |
           mkdir -p _site/vendor
-          cp index.html privacy.html styles.css \
+          cp index.html privacy.html styles.css manifest.webmanifest \
              *.js _site/
+          # 앱 설치(PWA) 아이콘
+          cp -r icons _site/
           cp vendor/supabase-2.120.0.js vendor/supabase-LICENSE _site/vendor/
           touch _site/.nojekyll
           # 파일 하나짜리 버전도 함께 배포 (/single.html)
