@@ -102,6 +102,7 @@ export async function createSupabaseApi() {
     async markLetterRead(id) { ok(await sb.rpc('mg_mark_letter_read', { p_id: id })); },
     async hideLetter(id) { ok(await sb.rpc('mg_hide_letter', { p_id: id })); },
     async conversations() { return ok(await sb.rpc('mg_conversations')); },
+    async wrapped(year) { return ok(await sb.rpc('mg_wrapped', { p_year: year })); },
     async messagesWith(partner, before) {
       let q = sb.from('mg_messages').select('*')
         .or(`and(sender_id.eq.${me.id},recipient_id.eq.${partner}),and(sender_id.eq.${partner},recipient_id.eq.${me.id})`)
@@ -268,6 +269,24 @@ export function createDemoApi() {
     async albumRemove(letterId) { album = album.filter(a => a.letter_id !== letterId); },
     async markLetterRead(i) { const l = letters.find(x => x.id === i); if (l) l.read_at ||= new Date().toISOString(); },
     async hideLetter(i) { letters = letters.filter(x => x.id !== i); },
+    async wrapped(year) {
+      const inY = d => new Date(d).getFullYear() === year;
+      const L = letters.filter(l => (l.delivered ?? true) && inY(l.deliver_at || l.created_at));
+      const M = msgs.filter(m => inY(m.created_at));
+      const by = (arr, f) => arr.reduce((o, x) => (o[f(x)] = (o[f(x)] || 0) + 1, o), {});
+      const partner = x => x.sender_id === 'me' ? x.recipient_id : x.sender_id;
+      const months = Array(12).fill(0);
+      [...L.map(l => l.deliver_at || l.created_at), ...M.map(m => m.created_at)].forEach(d => months[new Date(d).getMonth()]++);
+      return wait({
+        year,
+        got: by(L.filter(l => l.recipient_id === 'me'), l => l.kind),
+        sent: by(L.filter(l => l.sender_id === 'me'), l => l.kind),
+        flowers: [...new Set(letters.filter(l => l.recipient_id === 'me' && l.kind === 'flower').map(l => l.style))],
+        messages: M.length, photos: M.filter(m => m.image_path || m.image_local).length,
+        top: Object.entries(by(M, partner)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => ({ id, n })),
+        friends: new Set([...M, ...L].map(partner)).size, months,
+      }, 300);
+    },
     async conversations() {
       const map = new Map();
       for (const m of msgs) {

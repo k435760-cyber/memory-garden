@@ -2,7 +2,7 @@
 // 입력칸(편지·메시지 작성)은 예외로 두어 평소처럼 쓸 수 있다.
 // 브라우저 개발자 도구나 화면 캡처까지 막을 수는 없으므로, 가벼운 복사를 줄이는 장치다.
 export function enableCopyProtection(onBlocked) {
-  const editable = t => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable="true"]');
+  const editable = t => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable="true"], [data-allow-save]');
   const block = e => { if (editable(e.target)) return; e.preventDefault(); onBlocked?.(); };
   // 끌기·선택 시작은 조용히 막는다 (손글씨·정원 꾸미기에서 끌 때 안내가 뜨지 않도록)
   const quiet = e => { if (!editable(e.target)) e.preventDefault(); };

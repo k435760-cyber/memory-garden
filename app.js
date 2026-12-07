@@ -1,5 +1,6 @@
 import { CONFIG } from './config.js';
 import { privacyHTML } from './privacy.js';
+import { drawWrapped, wrappedSummary } from './wrapped.js';
 import { createSupabaseApi, createDemoApi } from './api.js';
 import { enableCopyProtection } from './protect.js';
 import { ic, particle } from './icons.js';
@@ -219,15 +220,21 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 대화 업데이트</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 연말 결산</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-pink">${ic('sparkle', 16)}</span>올해의 정원 결산: 주고받은 편지·꽃·무지개·하트, 가장 많이 이야기한 친구, 가장 따뜻했던 달, 꽃 도감을 한 장으로 (정원 탭, 12월~1월)</li>
+      <li><span class="c tint-mint">${ic('image', 16)}</span>결산 카드를 이미지로 저장하거나 공유하기</li>
+      <li><span class="c tint-lav">${ic('lock', 16)}</span>팝업이 열려 있을 때 뒤 화면이 스크롤되던 문제 수정</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.0.3 · 대화 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('image', 16)}</span>채팅 사진 보내기: + 버튼으로 한 번에 10장까지</li>
       <li><span class="c tint-mint">${ic('link', 16)}</span>링크 보내기: + 버튼 → 링크, 메시지·편지 속 주소는 눌러서 열기</li>
       <li><span class="c tint-sky">${ic('clock', 16)}</span>최근 접속: 사이트를 나간 시각 기준으로, 다시 들어오면 바로 '정원에 있어요'</li>
       <li><span class="c tint-lav">${ic('chat', 16)}</span>대화창 스크롤·입력창 흔들림 수정, 휴대폰 화면 넘침 수정</li>
       <li><span class="c tint-butter">${ic('lock', 16)}</span>개인정보 처리방침 1.1.0: 사진·링크·프로필 사진 항목 반영</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.0.2 · 프로필 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('camera', 16)}</span>프로필 사진 바꾸기: 내 사진 올리기, Google 사진으로 되돌리기</li>
@@ -359,6 +366,42 @@ function skyLabel() {
   const set = S.settings, phase = phaseOf(set);
   return `${set.weather === 'auto' ? esc(CITIES[set.city]?.[0] || '서울') + ' · ' : ''}${WX_NAMES[S.wx]} · ${PHASE_NAMES[phase]}`;
 }
+/* ================= 올해의 정원 결산 ================= */
+// 12월에는 올해, 1월에는 지난해 결산을 보여 준다
+function wrappedYear(d = new Date()) { return d.getMonth() === 11 ? d.getFullYear() : d.getMonth() === 0 ? d.getFullYear() - 1 : null; }
+async function openWrapped() {
+  const year = wrappedYear() || new Date().getFullYear();
+  let url = null;
+  const body = openModal(`<div class="wrapped"><div class="wrapped-loading">${ic('sparkle', 28, '#e77fa6')}<span>올해의 정원을 돌아보는 중…</span></div></div>`, { onClose: () => url && URL.revokeObjectURL(url) });
+  try {
+    const data = await api.wrapped(year);
+    const top = data.top?.[0] ? person(data.top[0].id) : null;
+    const friend = top && top.id ? { name: top.display_name || '친구', color: AV_COLORS[hash(top.id) % AV_COLORS.length] } : null;
+    const cv = await drawWrapped(data, { name: S.profile?.display_name || '나', friend });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    if (!modal.open || !body.isConnected) return;
+    url = URL.createObjectURL(blob);
+    const file = new File([blob], `memory-garden-${year}.png`, { type: 'image/png' });
+    const canShare = !!navigator.canShare?.({ files: [file] });
+    $('.wrapped', body).innerHTML = `
+      <img class="wrapped-img" data-allow-save src="${url}" alt="${esc(wrappedSummary(data, friend?.name))}">
+      <div class="wrapped-actions">
+        <button class="btn" id="wrSave">${ic('image', 16)} 이미지로 저장</button>
+        ${canShare ? `<button class="btn ghost" id="wrShare">${ic('send', 16)} 공유하기</button>` : ''}
+      </div>
+      <p class="wrapped-hint">저장이 안 되면 이미지를 길게 눌러 저장해 주세요</p>`;
+    $('#wrSave', body).addEventListener('click', () => {
+      const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      toast('이미지를 저장했어요', 'check');
+    });
+    $('#wrShare', body)?.addEventListener('click', async () => {
+      try { await navigator.share({ files: [file], title: `${year} 나의 정원 결산` }); } catch { /* 취소 */ }
+    });
+  } catch (e) {
+    $('.wrapped', body).innerHTML = `<p class="err" style="text-align:center;padding:30px 0">결산을 불러오지 못했어요: ${esc(e.message)}</p>`;
+  }
+}
+
 function renderGarden() {
   const el = $('#tab-garden');
   const got = S.letters.filter(l => l.recipient_id === S.me.id && !pending(l));
@@ -377,7 +420,12 @@ function renderGarden() {
   }
   const decor = (g.decor || []).filter(d => DECOR[d.k]).map((d, i) => `<span class="g-decor" data-decor="${i}" style="left:${(+d.x).toFixed(1)}%;top:${(+d.y).toFixed(1)}%" title="${DECOR[d.k][0]}">${ic(d.k, 34, DECOR[d.k][1])}${editing ? `<button class="g-x" data-rm="${i}" aria-label="${DECOR[d.k][0]} 치우기">${ic('x', 12)}</button>` : ''}</span>`).join('');
   const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(at(l))}</time></li>`).join('');
+  const wy = wrappedYear();
   el.innerHTML = `
+    ${!editing && wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
+      <span class="wb-ic">${ic('sparkle', 26, '#e77fa6')}</span>
+      <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
+      <span class="wb-go">보기 ›</span></button>` : ''}
     ${editing ? `<div class="card deco-panel">
       <div class="deco-row"><span class="label">${ic('palette', 16)} 정원 테마</span><div class="chips">${Object.entries(THEMES).map(([k, [n, t]]) => `<button type="button" class="chip ${theme === k ? 'on' : ''}" data-theme="${k}"><i class="tint-${t}"></i>${n}</button>`).join('')}</div></div>
       <div class="deco-row"><span class="label">${ic('tree', 16)} 장식 놓기 <small>${(g.decor || []).length} / ${DECOR_MAX}</small></span><div class="chips">${Object.entries(DECOR).map(([k, [n, c]]) => `<button type="button" class="chip" data-add="${k}">${ic(k, 16, c)} ${n}</button>`).join('')}</div></div>
@@ -407,6 +455,7 @@ function renderGarden() {
     </div>`;
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
   $('#skyChip', el).addEventListener('click', openSettings);
+  $('#wrappedBtn', el)?.addEventListener('click', openWrapped);
   if (!editing) {
     $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
     $('#decoBtn', el).addEventListener('click', () => { S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
