@@ -12,12 +12,25 @@ export async function createSupabaseApi() {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
   });
   const ok = ({ data, error }) => { if (error) throw error; return data; };
-  let me = null;
+  let me = null, token = null;
+  const rand = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const extOf = b => (b.type === 'image/webp' ? 'webp' : b.type === 'image/png' ? 'png' : 'jpg');
 
   return {
     demo: false,
-    async session() { const { data } = await sb.auth.getSession(); me = data.session?.user ?? null; return me; },
-    onAuth(cb) { sb.auth.onAuthStateChange((_e, s) => { me = s?.user ?? null; cb(me); }); },
+    async session() { const { data } = await sb.auth.getSession(); me = data.session?.user ?? null; token = data.session?.access_token ?? null; return me; },
+    onAuth(cb) { sb.auth.onAuthStateChange((_e, s) => { me = s?.user ?? null; token = s?.access_token ?? null; cb(me); }); },
+    // 사이트를 떠나는 순간을 '최근 접속' 시각으로 남긴다. 페이지가 닫혀도 전송되도록 keepalive 요청 사용
+    markLeft() {
+      if (!me || !token) return;
+      try {
+        fetch(`${CONFIG.SUPABASE_URL}/rest/v1/mg_profiles?id=eq.${me.id}`, {
+          method: 'PATCH', keepalive: true,
+          headers: { apikey: CONFIG.SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ last_seen_at: new Date().toISOString() }),
+        }).catch(() => {});
+      } catch { /* 닫히는 중 */ }
+    },
     signIn() {
       return sb.auth.signInWithOAuth({
         provider: 'google',
@@ -96,9 +109,22 @@ export async function createSupabaseApi() {
       if (before) q = q.lt('created_at', before);
       return ok(await q).reverse();
     },
-    async sendMessage(to, body) {
-      return ok(await sb.from('mg_messages').insert({ sender_id: me.id, recipient_id: to, body }).select().single());
+    async sendMessage(to, body, img) {
+      const row = { sender_id: me.id, recipient_id: to, body: body || '' };
+      if (img) Object.assign(row, { image_path: img.path, image_w: img.w, image_h: img.h });
+      return ok(await sb.from('mg_messages').insert(row).select().single());
     },
+    // 채팅 사진: 비공개 저장소에 보낸사람/받는사람/파일 로 올리고, 볼 때는 1시간짜리 서명 주소를 쓴다
+    async uploadChatImage(to, blob) {
+      const path = `${me.id}/${to}/${rand()}.${extOf(blob)}`;
+      ok(await sb.storage.from('mg-chat').upload(path, blob, { contentType: blob.type, upsert: false }));
+      return path;
+    },
+    async chatImageUrls(paths) {
+      const data = ok(await sb.storage.from('mg-chat').createSignedUrls(paths, 3600));
+      return Object.fromEntries(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+    },
+    async removeChatImage(path) { if (path?.startsWith(me.id + '/')) await sb.storage.from('mg-chat').remove([path]); },
     async markMessagesRead(partner) { return ok(await sb.rpc('mg_mark_messages_read', { p_partner: partner })); },
     async deleteMessage(id) { ok(await sb.from('mg_messages').delete().eq('id', id)); },
     async leave() {
@@ -107,6 +133,13 @@ export async function createSupabaseApi() {
         const files = ok(await sb.storage.from('mg-avatars').list(me.id, { limit: 100 }));
         if (files.length) await sb.storage.from('mg-avatars').remove(files.map(f => `${me.id}/${f.name}`));
       } catch { /* 파일이 없거나 이미 지워짐 */ }
+      try {
+        const dirs = ok(await sb.storage.from('mg-chat').list(me.id, { limit: 1000 }));
+        for (const d of dirs) {
+          const files = ok(await sb.storage.from('mg-chat').list(`${me.id}/${d.name}`, { limit: 1000 }));
+          if (files.length) await sb.storage.from('mg-chat').remove(files.map(f => `${me.id}/${d.name}/${f.name}`));
+        }
+      } catch { /* 보낸 사진이 없음 */ }
       ok(await sb.rpc('mg_leave')); await sb.auth.signOut();
     },
 
@@ -126,8 +159,11 @@ export async function createSupabaseApi() {
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
         .on('broadcast', { event: 'poke' }, ({ payload }) => { if (payload.to === me.id) h.poke?.(payload); })
-        .subscribe(async s => { if (s === 'SUBSCRIBED') await garden.track({ at: Date.now() }); });
+        .subscribe(async s => { if (s === 'SUBSCRIBED' && !document.hidden) await garden.track({ at: Date.now() }); });
       return {
+        // 다른 앱·탭으로 떠나면 접속 표시를 내리고, 돌아오면 다시 올린다
+        away() { garden.untrack().catch(() => {}); },
+        back() { garden.track({ at: Date.now() }).catch(() => {}); },
         poke(to, emoji) { garden.send({ type: 'broadcast', event: 'poke', payload: { to, from: me.id, emoji } }); },
         stop() { sb.removeChannel(db); sb.removeChannel(garden); },
       };
@@ -237,15 +273,19 @@ export function createDemoApi() {
       for (const m of msgs) {
         const p = m.sender_id === 'me' ? m.recipient_id : m.sender_id;
         const c = map.get(p) || { partner_id: p, unread: 0 };
-        if (!c.last_at || m.created_at > c.last_at) Object.assign(c, { last_body: m.body, last_at: m.created_at, last_from_me: m.sender_id === 'me' });
+        if (!c.last_at || m.created_at > c.last_at) Object.assign(c, { last_body: m.body || '사진', last_at: m.created_at, last_from_me: m.sender_id === 'me' });
         if (m.recipient_id === 'me' && !m.read_at) c.unread++;
         map.set(p, c);
       }
       return wait([...map.values()]);
     },
     async messagesWith(p) { return wait(msgs.filter(m => (m.sender_id === p && m.recipient_id === 'me') || (m.sender_id === 'me' && m.recipient_id === p))); },
-    async sendMessage(to, body) {
-      const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body, created_at: new Date().toISOString(), read_at: null };
+    markLeft() {},
+    async uploadChatImage(to, blob) { return wait(await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }), 300); },
+    async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },
+    async removeChatImage() {},
+    async sendMessage(to, body, img) {
+      const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', image_path: img?.path || null, image_w: img?.w || null, image_h: img?.h || null, created_at: new Date().toISOString(), read_at: null };
       msgs.push(m);
       setTimeout(() => h.message?.(m), 30);
       setTimeout(() => { m.read_at = new Date().toISOString(); h.messageUpdate?.(m); h._typing?.(to, true); }, 1200);
@@ -264,7 +304,10 @@ export function createDemoApi() {
       setTimeout(() => h.presence?.(new Set(['me', 'u1', 'u3'])), 300);
       // 예약 편지 배달 흉내 (서버에서는 매분 pg_cron 이 배달)
       setInterval(() => letters.forEach(l => { if (!l.delivered && new Date(l.deliver_at) <= Date.now()) { l.delivered = true; (l.recipient_id === 'me' ? h.letterArrive : h.letterUpdate)?.(lite(l)); } }), 1000);
-      return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to }), 1500); }, stop() {} };
+      // 데모: 지우가 20초 뒤 들어왔다가 40초 뒤 나간다
+      setTimeout(() => h.presence?.(new Set(['me', 'u1', 'u3', 'u4'])), 20000);
+      setTimeout(() => { people.find(p => p.id === 'u4').last_seen_at = new Date().toISOString(); h.presence?.(new Set(['me', 'u1', 'u3'])); }, 40000);
+      return { poke(to, emoji) { setTimeout(() => h.poke?.({ from: to }), 1500); }, away() {}, back() {}, stop() {} };
     },
     room(partner, onTyping) {
       const prev = h._typing;

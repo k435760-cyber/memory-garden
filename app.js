@@ -66,7 +66,20 @@ function avatar(p, cls = '') {
   const on = S.online.has(p.id) && p.id !== S.me?.id ? ' online' : '';
   const url = typeof p.avatar_url === 'string' && /^(https:\/\/|data:image\/(webp|jpeg|png);base64,)/.test(p.avatar_url) ? p.avatar_url : null;
   const inner = url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : esc((p.display_name || '?').trim().slice(0, 1));
-  return `<span class="avatar${on} ${cls}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}">${inner}</span>`;
+  return `<span class="avatar${on} ${cls}" data-uid="${esc(p.id)}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}">${inner}</span>`;
+}
+
+/* ================= 접속 상태 ================= */
+// 접속 중이면 '지금 정원에 있어요', 아니면 사이트를 떠난 시각 기준 '최근 접속 n분 전'
+function seenHTML(id, dot = false) {
+  if (S.online.has(id)) return (dot ? '<i class="on-dot"></i>' : '') + '지금 정원에 있어요';
+  const p = person(id);
+  return p.last_seen_at ? '최근 접속 ' + ago(p.last_seen_at) : '';
+}
+// 화면을 다시 그리지 않고 접속 표시만 바꾼다 (입력 중이던 글·스크롤 유지)
+function refreshSeen() {
+  $$('[data-seen]').forEach(e => { e.innerHTML = seenHTML(e.dataset.seen, !!e.dataset.dot); });
+  $$('.avatar[data-uid]').forEach(a => a.classList.toggle('online', S.online.has(a.dataset.uid) && a.dataset.uid !== S.me?.id));
 }
 
 /* ================= 이펙트 ================= */
@@ -753,13 +766,14 @@ function renderChat() {
       <section class="room" id="room">
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
-            <div><b>${esc(p.display_name)}</b><small id="roomStatus">${S.online.has(p.id) ? '지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div>
+            <div><b>${esc(p.display_name)}</b><small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
             <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
           <button class="jump" id="jump" hidden>↓ 새 메시지</button>
           <form class="composer" id="composer">
+ <button type="button" class="quick plus" id="attach" title="사진 보내기" aria-label="사진 보내기" ${isActive() ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
             <button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>
             <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${isActive() ? '메시지를 입력하세요' : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${isActive() ? '' : 'disabled'}></textarea>
             <button class="send" id="sendBtn" disabled>전송</button>
@@ -775,6 +789,12 @@ function renderChat() {
     else quickGift(p.id, b.dataset.gift, b);
   }));
   $('#snowball', el).addEventListener('click', e => poke(p.id, e.currentTarget));
+  $('#attach', el).addEventListener('click', () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.addEventListener('change', () => { [...inp.files].slice(0, 10).forEach(f => sendPhoto(p.id, f)); });
+    inp.click();
+  });
   const input = $('#msgInput', el), send = $('#sendBtn', el), box = $('#msgs', el);
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(120, input.scrollHeight) + 'px'; send.disabled = !input.value.trim(); };
   input.addEventListener('input', () => {
@@ -844,6 +864,59 @@ window.visualViewport?.addEventListener('scroll', syncViewport);
 addEventListener('resize', () => fullChat(!!S.chat.partner));
 const nearBottom = b => b.scrollHeight - b.scrollTop - b.clientHeight < 80;
 const seenMsgs = new Set();
+/* 채팅 사진 */
+const photoUrls = new Map(); // 경로 → { url, at }
+function photoHTML(m) {
+  const w = m.image_w || 4, h = m.image_h || 3;
+  const src = m.image_local || photoUrls.get(m.image_path)?.url || '';
+  // 사진 비율만큼 미리 자리를 잡아 두어, 사진이 늦게 떠도 대화가 밀리지 않게 한다
+  return `<button type="button" class="photo-btn" data-photo="${esc(m.image_path || '')}" style="aspect-ratio:${w}/${h}" aria-label="사진 크게 보기">${src ? `<img src="${esc(src)}" alt="사진">` : `<img data-path="${esc(m.image_path)}" alt="사진">`}${m.pending ? '<span class="photo-wait"></span>' : ''}</button>`;
+}
+async function loadPhotos(box) {
+  const imgs = $$('img[data-path]', box).filter(i => i.dataset.path);
+  if (!imgs.length) return;
+  const need = [...new Set(imgs.map(i => i.dataset.path))].filter(p => { const c = photoUrls.get(p); return !c || Date.now() - c.at > 50 * 60000; });
+  if (need.length) {
+    try { const urls = await api.chatImageUrls(need); for (const [p, url] of Object.entries(urls)) photoUrls.set(p, { url, at: Date.now() }); } catch { /* 다음에 다시 */ }
+  }
+  imgs.forEach(i => { const c = photoUrls.get(i.dataset.path); if (c) { i.src = c.url; i.removeAttribute('data-path'); } });
+}
+// 사진은 긴 변 1280px 로 줄여 보낸다 (webp, 안 되면 jpeg)
+async function shrinkPhoto(file, max = 1280) {
+  if (!file.type.startsWith('image/')) throw new Error('사진 파일만 보낼 수 있어요');
+  if (file.size > 25 * 1024 * 1024) throw new Error('25MB보다 작은 사진을 골라 주세요');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 읽지 못했어요')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, 0, 0, w, h);
+    let blob = await new Promise(r => c.toBlob(r, 'image/webp', .82));
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .85));
+    return { blob, w, h };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function sendPhoto(to, file) {
+  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
+  let tmp = null;
+  try {
+    const { blob, w, h } = await shrinkPhoto(file);
+    tmp = { id: 'tmp-' + Math.random(), sender_id: S.me.id, recipient_id: to, body: '', image_local: URL.createObjectURL(blob), image_w: w, image_h: h, created_at: new Date().toISOString(), read_at: null, pending: true };
+    if (S.chat.partner === to) { S.chat.msgs.push(tmp); drawMsgs(true); }
+    const path = await api.uploadChatImage(to, blob);
+    tmp.image_path = path;
+    const row = await api.sendMessage(to, '', { path, w, h });
+    photoUrls.set(path, { url: tmp.image_local, at: Date.now() }); // 방금 보낸 사진은 내 화면의 사본을 그대로 쓴다
+    seenMsgs.add(row.id);
+    const i = S.chat.msgs.indexOf(tmp);
+    if (i >= 0) { if (S.chat.msgs.some(m => m.id === row.id)) S.chat.msgs.splice(i, 1); else S.chat.msgs[i] = row; }
+    upsertConv(row); drawMsgs(); renderChatListOnly();
+  } catch (ex) {
+    if (tmp) { tmp.failed = true; tmp.pending = false; drawMsgs(); }
+    toast('사진을 보내지 못했어요: ' + esc(ex.message || ex), 'alert');
+  }
+}
 function drawMsgs(forceBottom = false) {
   const box = $('#msgs'); if (!box) return;
   drawTyping();
@@ -861,7 +934,7 @@ function drawMsgs(forceBottom = false) {
     html += `<div class="row ${mine ? 'mine' : ''} ${cont ? 'cont' : ''}">
       ${mine ? '' : cont ? '<span class="spacer"></span>' : avatar(p)}
       <div class="col">${!mine && !cont ? `<span class="nick">${esc(p.display_name)}</span>` : ''}
-        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}">${esc(m.body)}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
+        <div class="bubble-line"><div class="bubble${seenMsgs.has(m.id) ? '' : ' fresh'}${m.image_path || m.image_local ? ' photo' : ''}">${m.image_path || m.image_local ? photoHTML(m) : ''}${m.body ? (m.image_path || m.image_local ? `<div class="cap">${esc(m.body)}</div>` : esc(m.body)) : ''}${mine && !m.pending && !String(m.id).startsWith('tmp') ? `<button class="del" data-del="${esc(m.id)}" title="보낸 메시지 삭제">×</button>` : ''}</div>${tick}</div>
       </div></div>`;
     prev = m;
   });
@@ -869,10 +942,13 @@ function drawMsgs(forceBottom = false) {
   box.innerHTML = html;
   $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => {
     if (!confirm('이 메시지를 삭제할까요? 상대방 화면에서도 사라져요.')) return;
-    try { await api.deleteMessage(b.dataset.del); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', 'alert'); }
+    const m = S.chat.msgs.find(x => x.id === b.dataset.del);
+    try { await api.deleteMessage(b.dataset.del); if (m?.image_path) api.removeChatImage(m.image_path).catch(() => {}); removeMsg(b.dataset.del); } catch (e) { toast('삭제하지 못했어요', 'alert'); }
   }));
   S.chat.msgs.forEach(m => seenMsgs.add(m.id));
   box.dataset.stick = stick ? '1' : '';
+  loadPhotos(box);
+  $$('[data-photo]', box).forEach(b => b.addEventListener('click', () => { const img = $('img', b); if (img?.src) openModal(`<div class="photo-view"><img src="${esc(img.src)}" alt="보낸 사진"></div>`, { wide: true }); }));
   if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if ($('#jump')) $('#jump').hidden = false; }
 }
@@ -914,7 +990,7 @@ function upsertConv(m, incomingUnread = false) {
   const partner = m.sender_id === S.me.id ? m.recipient_id : m.sender_id;
   let c = S.convs.find(c => c.partner_id === partner);
   if (!c) { c = { partner_id: partner, unread: 0 }; S.convs.push(c); }
-  if (!c.last_at || new Date(m.created_at) >= new Date(c.last_at)) Object.assign(c, { last_body: m.body, last_at: m.created_at, last_from_me: m.sender_id === S.me.id });
+  if (!c.last_at || new Date(m.created_at) >= new Date(c.last_at)) Object.assign(c, { last_body: m.body || '사진', last_at: m.created_at, last_from_me: m.sender_id === S.me.id });
   if (incomingUnread) c.unread = (c.unread || 0) + 1;
 }
 function removeMsg(id) {
@@ -966,7 +1042,7 @@ function renderFriends() {
     <input class="input search" id="fq" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}">
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}<small>${S.online.has(p.id) ? '<i class="on-dot"></i>지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div></div>
         <p class="bio">${esc(p.bio || '')}</p>
         <div class="friend-actions">
           <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">${ic('mail', 15, GIFTS.letter.color)} 편지</button>
@@ -1177,7 +1253,7 @@ async function goLive() {
       const partner = mine ? m.recipient_id : m.sender_id;
       if (S.chat.partner === partner) {
         if (S.chat.msgs.some(x => x.id === m.id)) return;
-        if (mine && S.chat.msgs.some(x => x.pending && x.body === m.body)) return; // 낙관적 전송분이 곧 교체됨
+        if (mine && S.chat.msgs.some(x => x.pending && x.body === m.body && (x.image_path || null) === (m.image_path || null))) return; // 낙관적 전송분이 곧 교체됨
         S.chat.msgs.push(m);
         if (!mine) { S.chat.typing = false; clearTimeout(S.chat.typingTimer); }
         drawMsgs();
@@ -1187,7 +1263,7 @@ async function goLive() {
       if (!mine) {
         if (!S.people.has(m.sender_id)) refreshPeople();
         if (roomVisible) markRoomRead();
-        else { chime(); toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${esc(m.body.slice(0, 60))}`, 'chat', () => openChat(m.sender_id)); }
+        else { chime(); toast(`<b>${esc(person(m.sender_id).display_name)}</b><br>${m.body ? esc(m.body.slice(0, 60)) : '사진을 보냈어요'}`, 'chat', () => openChat(m.sender_id)); }
       }
       if (S.tab === 'chat') renderChatListOnly(); else renderBadges();
     },
@@ -1198,19 +1274,22 @@ async function goLive() {
     messageDelete(old) { if (old?.id) removeMsg(old.id); },
     profile(p) {
       if (!p) return refreshPeople();
-      S.people.set(p.id, { ...S.people.get(p.id), ...p });
+      const old = S.people.get(p.id) || {};
+      // 실시간 행에는 멀티프로필이 반영되지 않으므로, 내가 받은 이름·사진·소개는 그대로 두고 접속 시각만 갱신
+      if (old.id && (old.display_name !== p.display_name || old.avatar_url !== p.avatar_url || (old.bio || null) !== (p.bio || null)) && p.id !== S.me.id) {
+        refreshPeople().catch(() => {});
+      } else S.people.set(p.id, { ...old, last_seen_at: p.last_seen_at, status: p.status });
       if (p.id === S.me.id) { S.profile = { ...S.profile, ...p }; renderMe(); }
-      if (S.tab === 'friends') renderFriends();
+      refreshSeen();
     },
     presence(set) {
       const before = S.online; S.online = set;
       const joined = [...set].filter(id => !before.has(id) && id !== S.me.id && before.size);
+      // 방금 나간 친구는 지금 시각을 최근 접속으로 (서버 기록이 도착하기 전에도 바로 보이게)
+      const now = new Date().toISOString();
+      [...before].filter(id => !set.has(id) && S.people.has(id)).forEach(id => { S.people.get(id).last_seen_at = now; });
       joined.slice(0, 2).forEach(id => S.people.has(id) && toast(`<b>${esc(person(id).display_name)}</b>님이 정원에 들어왔어요`, 'users'));
-      if (S.tab === 'friends') renderFriends();
-      if (S.tab === 'chat' && $('#roomStatus') && S.chat.partner) {
-        const p = person(S.chat.partner);
-        $('#roomStatus').textContent = set.has(p.id) ? '지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at);
-      }
+      refreshSeen();
     },
     poke(pl) {
       chime();
@@ -1251,7 +1330,8 @@ async function start() {
     setTab(location.hash.slice(1) || 'garden', false);
     goLive().catch(e => console.warn('realtime', e));
     api.touch();
-    setInterval(() => { api.touch(); if (!document.hidden) refreshPeople().catch(() => {}); }, 5 * 60 * 1000);
+    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); } }, 5 * 60 * 1000);
+    setInterval(refreshSeen, 30 * 1000); // '3분 전' 같은 글자를 계속 맞춘다
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
@@ -1261,10 +1341,17 @@ async function start() {
 }
 const sortLetters = list => list.sort((a, b) => new Date(at(b)) - new Date(at(a)));
 // 다른 탭에 있다 돌아오면 그사이 도착한 편지(예약 편지 포함)를 다시 확인
-let hiddenAt = 0;
+let hiddenAt = 0, awayTimer = null;
+// 사이트를 떠나면(다른 탭·앱, 창 닫기) 그 시각을 최근 접속으로 남기고, 잠시 뒤 접속 표시를 내린다
+addEventListener('pagehide', () => { if (S.started) api.markLeft(); });
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    if (S.started) { api.markLeft(); clearTimeout(awayTimer); awayTimer = setTimeout(() => S.live?.away?.(), 15000); }
+    return;
+  }
   if (!S.started) return;
+  clearTimeout(awayTimer); S.live?.back?.(); api.touch();
   markRoomRead();
   if (Date.now() - hiddenAt < 30000) return;
   try {
