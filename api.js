@@ -140,22 +140,40 @@ export async function createSupabaseApi() {
       if (before) q = q.lt('created_at', before);
       return ok(await q).reverse();
     },
-    async sendMessage(to, body, img) {
-      const row = { sender_id: me.id, recipient_id: to, body: body || '' };
-      if (img) Object.assign(row, { image_path: img.path, image_w: img.w, image_h: img.h });
-      return ok(await sb.from('mg_messages').insert(row).select().single());
+    // extra: 사진 { image_path, image_w, image_h } 또는 파일 { file_path, file_name, file_size, file_type }
+    async sendMessage(to, body, extra) {
+      return ok(await sb.from('mg_messages').insert({ sender_id: me.id, recipient_id: to, body: body || '', ...extra }).select().single());
     },
-    // 채팅 사진: 비공개 저장소에 보낸사람/받는사람/파일 로 올리고, 볼 때는 1시간짜리 서명 주소를 쓴다
-    async uploadChatImage(to, blob) {
-      const path = `${me.id}/${to}/${rand()}.${extOf(blob)}`;
-      ok(await sb.storage.from('mg-chat').upload(path, blob, { contentType: blob.type, upsert: false }));
+    // 채팅 사진·파일: 비공개 저장소에 보낸사람/받는사람(또는 g-단톡방)/파일 로 올리고, 볼 때는 1시간짜리 서명 주소를 쓴다
+    async uploadChat(folder, blob, ext = extOf(blob), type = blob.type) {
+      const path = `${me.id}/${folder}/${rand()}.${ext}`;
+      ok(await sb.storage.from('mg-chat').upload(path, blob, { contentType: type, upsert: false }));
       return path;
     },
     async chatImageUrls(paths) {
       const data = ok(await sb.storage.from('mg-chat').createSignedUrls(paths, 3600));
       return Object.fromEntries(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
     },
-    async removeChatImage(path) { if (path?.startsWith(me.id + '/')) await sb.storage.from('mg-chat').remove([path]); },
+    // 파일은 원래 이름으로 내려받게 한다
+    async chatFileUrl(path, name) { return ok(await sb.storage.from('mg-chat').createSignedUrl(path, 3600, { download: name })).signedUrl; },
+    async removeChatFile(path) { if (path?.startsWith(me.id + '/')) await sb.storage.from('mg-chat').remove([path]); },
+    // 단톡방
+    async groups() { return ok(await sb.rpc('mg_groups_list')); },
+    async groupMembers(g) { return ok(await sb.from('mg_group_members').select('user_id,joined_at,last_read_at').eq('group_id', g)); },
+    async groupMessages(g, before) {
+      let q = sb.from('mg_group_messages').select('*').eq('group_id', g).order('created_at', { ascending: false }).limit(60);
+      if (before) q = q.lt('created_at', before);
+      return ok(await q).reverse();
+    },
+    async sendGroupMessage(g, body, extra) {
+      return ok(await sb.from('mg_group_messages').insert({ group_id: g, sender_id: me.id, body: body || '', ...extra }).select().single());
+    },
+    async deleteGroupMessage(i) { ok(await sb.from('mg_group_messages').delete().eq('id', i)); },
+    async createGroup(name, ids) { return ok(await sb.rpc('mg_group_create', { p_name: name || null, p_members: ids })); },
+    async inviteGroup(g, ids) { ok(await sb.rpc('mg_group_invite', { p_group: g, p_members: ids })); },
+    async renameGroup(g, name) { ok(await sb.rpc('mg_group_rename', { p_group: g, p_name: name })); },
+    async leaveGroup(g) { ok(await sb.rpc('mg_group_leave', { p_group: g })); },
+    async readGroup(g) { ok(await sb.rpc('mg_group_read', { p_group: g })); },
     async markMessagesRead(partner) { return ok(await sb.rpc('mg_mark_messages_read', { p_partner: partner })); },
     async deleteMessage(id) { ok(await sb.from('mg_messages').delete().eq('id', id)); },
     async leave() {
@@ -185,6 +203,9 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.message?.(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.messageUpdate?.(p.new))
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_messages' }, p => h.messageDelete?.(p.old))
+        // 단톡방 메시지는 RLS 로 내가 들어간 방(들어온 뒤의 것)만 온다
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_group_messages' }, p => h.groupMessage?.(p.new))
+        .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_group_messages' }, p => h.messageDelete?.(p.old))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_profiles' }, p => h.profile?.(p.new?.id ? p.new : null))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_couples' }, p => h.couples?.(p))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_pokes', filter: `to_id=eq.${me.id}` }, p => h.poke?.({ from: p.new.from_id }))
@@ -208,6 +229,18 @@ export async function createSupabaseApi() {
       ch.on('broadcast', { event: 'typing' }, ({ payload }) => { if (payload.from !== me.id) onTyping(payload.on); }).subscribe();
       return {
         typing(on) { ch.send({ type: 'broadcast', event: 'typing', payload: { from: me.id, on } }); },
+        close() { sb.removeChannel(ch); },
+      };
+    },
+    // 단톡방 채널: 입력 중 · 읽음 (채널 권한은 방에 있는 사람만)
+    groupRoom(g, on) {
+      const ch = sb.channel('mg-g:' + g, { config: { private: true } });
+      ch.on('broadcast', { event: 'typing' }, ({ payload }) => { if (payload.from !== me.id) on.typing(payload.from, payload.on); })
+        .on('broadcast', { event: 'read' }, ({ payload }) => { if (payload.from !== me.id) on.read(payload.from, payload.at); })
+        .subscribe();
+      return {
+        typing(v) { ch.send({ type: 'broadcast', event: 'typing', payload: { from: me.id, on: v } }); },
+        read(at) { ch.send({ type: 'broadcast', event: 'read', payload: { from: me.id, at } }); },
         close() { sb.removeChannel(ch); },
       };
     },
@@ -251,6 +284,15 @@ export function createDemoApi() {
   let gardenData = {};
   let multi = { profiles: [{ id: 'mp1', display_name: '눈사람', avatar_url: null, bio: '조용히 겨울잠 자는 중', created_at: t(500) }], members: [{ viewer_id: 'u4', profile_id: 'mp1' }] };
   let album = [{ letter_id: 'l2', note: '하린이가 준 첫 꽃', created_at: t(190) }, { letter_id: 'l1', note: null, created_at: t(30) }];
+  let groups = [{ id: 'g1', name: '연말 모임', members: ['me', 'u1', 'u2', 'u3'].map(u => ({ user_id: u, joined_at: t(3000), last_read_at: u === 'me' ? t(60) : u === 'u3' ? t(50) : t(1) })) }];
+  let gmsgs = [
+    { id: 'gm1', group_id: 'g1', sender_id: 'me', kind: 'system', body: '눈사람 하나님이 도현님, 서윤님, 하린님을 초대했어요', created_at: t(3000) },
+    { id: 'gm2', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '31일에 다 같이 모이는 거 맞지?', created_at: t(70) },
+    { id: 'gm3', group_id: 'g1', sender_id: 'u3', kind: 'msg', body: '', file_path: 'demo-file', file_name: '연말 모임 장소 후보.hwp', file_size: 48230, created_at: t(55) },
+    { id: 'gm4', group_id: 'g1', sender_id: 'u1', kind: 'msg', body: '나 케이크 사 갈게!', created_at: t(12) },
+    { id: 'gm5', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '', file_path: 'demo-song', file_name: '캐럴 메들리.mp3', file_size: 3482112, created_at: t(10) },
+  ];
+  const groupHooks = {};
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
     { id: 'm2', sender_id: 'u1', recipient_id: 'me', body: '연말에 다 같이 모이자!', created_at: t(37), read_at: null },
@@ -402,7 +444,7 @@ export function createDemoApi() {
       for (const m of msgs) {
         const p = m.sender_id === 'me' ? m.recipient_id : m.sender_id;
         const c = map.get(p) || { partner_id: p, unread: 0 };
-        if (!c.last_at || m.created_at > c.last_at) Object.assign(c, { last_body: m.body || '사진', last_at: m.created_at, last_from_me: m.sender_id === 'me' });
+        if (!c.last_at || m.created_at > c.last_at) Object.assign(c, { last_body: m.body || (m.image_path ? '사진' : '파일: ' + m.file_name), last_at: m.created_at, last_from_me: m.sender_id === 'me' });
         if (m.recipient_id === 'me' && !m.read_at) c.unread++;
         map.set(p, c);
       }
@@ -414,12 +456,13 @@ export function createDemoApi() {
       return wait(all.slice(-60));
     },
     markLeft() {},
-    async uploadChatImage(to, blob) { return wait(await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }), 300); },
+    async uploadChat(folder, blob) { return wait(URL.createObjectURL(blob), 400); },
     async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },
-    async removeChatImage() {},
-    async sendMessage(to, body, img) {
+    async chatFileUrl(path) { return path.startsWith('blob:') ? path : 'data:application/octet-stream;base64,' + btoa('Memory Garden demo file'); },
+    async removeChatFile() {},
+    async sendMessage(to, body, extra) {
       if (isBlocked(to)) throw new Error('new row violates row-level security policy');
-      const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', image_path: img?.path || null, image_w: img?.w || null, image_h: img?.h || null, created_at: new Date().toISOString(), read_at: null };
+      const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', created_at: new Date().toISOString(), read_at: null, ...extra };
       msgs.push(m);
       setTimeout(() => h.message?.(m), 30);
       setTimeout(() => { m.read_at = new Date().toISOString(); h.messageUpdate?.(m); h._typing?.(to, true); }, 1200);
@@ -432,6 +475,54 @@ export function createDemoApi() {
     },
     async markMessagesRead(p) { msgs.forEach(m => { if (m.sender_id === p && m.recipient_id === 'me') m.read_at ||= new Date().toISOString(); }); },
     async deleteMessage(i) { const m = msgs.find(x => x.id === i); msgs = msgs.filter(x => x.id !== i); h.messageDelete?.({ id: i, ...m }); },
+    // 단톡방 (데모)
+    async groups() {
+      return wait(groups.map(g => {
+        const mine = gmsgs.filter(m => m.group_id === g.id), last = mine.at(-1), me = g.members.find(x => x.user_id === 'me');
+        return { id: g.id, name: g.name, members: g.members.map(x => x.user_id), last_body: last ? (last.body || (last.image_path ? '사진' : '파일: ' + last.file_name)) : null,
+          last_at: last?.created_at || me.joined_at, last_from: last?.sender_id || null, last_kind: last?.kind || null,
+          unread: mine.filter(m => m.kind === 'msg' && m.sender_id !== 'me' && m.created_at > me.last_read_at).length };
+      }));
+    },
+    async groupMembers(g) { return wait(groups.find(x => x.id === g)?.members.map(x => ({ ...x })) || []); },
+    async groupMessages(g, before) { return wait(gmsgs.filter(m => m.group_id === g && (!before || m.created_at < before)).slice(-60)); },
+    async sendGroupMessage(g, body, extra) {
+      const gr = groups.find(x => x.id === g);
+      const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'msg', body: body || '', created_at: new Date().toISOString(), ...extra };
+      gmsgs.push(m);
+      setTimeout(() => h.groupMessage?.(m), 30);
+      // 데모: 친구들이 차례로 읽고, 한 명이 답한다
+      gr.members.filter(x => x.user_id !== 'me').forEach((x, i) => setTimeout(() => { x.last_read_at = new Date().toISOString(); groupHooks[g]?.read(x.user_id, x.last_read_at); }, 900 + i * 700));
+      setTimeout(() => groupHooks[g]?.typing('u1', true), 1500);
+      setTimeout(() => {
+        groupHooks[g]?.typing('u1', false);
+        const r = { id: 'gm' + id++, group_id: g, sender_id: 'u1', kind: 'msg', body: ['좋아!', 'ㅋㅋㅋㅋ', '나도 갈래', '그날 시간 돼'][id % 4], created_at: new Date().toISOString() };
+        gmsgs.push(r); h.groupMessage?.(r);
+      }, 3200);
+      return m;
+    },
+    async deleteGroupMessage(i) { gmsgs = gmsgs.filter(x => x.id !== i); h.messageDelete?.({ id: i }); },
+    async createGroup(name, ids) {
+      if (ids.length < 2) throw new Error('나를 빼고 2명 이상 골라 주세요');
+      const at = new Date().toISOString(), g = { id: 'g' + id++, name: name || null, members: ['me', ...ids].map(u => ({ user_id: u, joined_at: at, last_read_at: at })) };
+      groups.push(g);
+      gmsgs.push({ id: 'gm' + id++, group_id: g.id, sender_id: 'me', kind: 'system', body: `눈사람 하나님이 ${ids.map(u => people.find(p => p.id === u)?.display_name + '님').join(', ')}을 초대했어요`, created_at: at });
+      return wait(g.id);
+    },
+    async inviteGroup(g, ids) {
+      const gr = groups.find(x => x.id === g), at = new Date().toISOString();
+      ids.forEach(u => gr.members.push({ user_id: u, joined_at: at, last_read_at: at }));
+      const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body: `눈사람 하나님이 ${ids.map(u => people.find(p => p.id === u)?.display_name + '님').join(', ')}을 초대했어요`, created_at: at };
+      gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30);
+    },
+    async renameGroup(g, name) {
+      const gr = groups.find(x => x.id === g); gr.name = name || null;
+      const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body: name ? `눈사람 하나님이 방 이름을 '${name}'(으)로 바꿨어요` : '눈사람 하나님이 방 이름을 지웠어요', created_at: new Date().toISOString() };
+      gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30);
+    },
+    async leaveGroup(g) { groups = groups.filter(x => x.id !== g); },
+    async readGroup(g) { const me = groups.find(x => x.id === g)?.members.find(x => x.user_id === 'me'); if (me) me.last_read_at = new Date().toISOString(); },
+    groupRoom(g, on) { groupHooks[g] = on; return { typing() {}, read() {}, close() { delete groupHooks[g]; } }; },
     async leave() { location.href = location.pathname; },
     async live(handlers) {
       h = handlers;
