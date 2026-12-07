@@ -115,6 +115,51 @@ function refreshSeen() {
   $$('[data-online-count]').forEach(e => { e.textContent = others().filter(p => S.online.has(p.id)).length; });
 }
 
+/* ================= 상태 메시지 ================= */
+// 기분 아이콘과 30자 한마디. 기한(1시간·오늘·일주일·계속)이 지나면 저절로 사라진다
+const MOODS = [['sparkle', '신나요'], ['heart', '설레요'], ['sun', '좋아요'], ['cloud', '그저 그래요'], ['rain', '우울해요'], ['moon', '졸려요'], ['book', '공부 중'], ['party', '축하해요'], ['snowflake', '추워요'], ['flower', '쉬는 중']];
+const moodOf = p => p && (p.mood_icon || p.mood_text) && (!p.mood_until || new Date(p.mood_until) > Date.now()) ? p : null;
+function moodHTML(id) {
+  const p = moodOf(id === S.me?.id ? S.profile : S.people.get(id));
+  if (!p) return '';
+  return `${p.mood_icon ? ic(p.mood_icon, 13) : ''}<span>${esc(p.mood_text || MOODS.find(m => m[0] === p.mood_icon)?.[1] || '')}</span>`;
+}
+const moodChip = id => `<span class="mood" data-mood="${esc(id)}">${moodHTML(id)}</span>`;
+function refreshMood() { $$('[data-mood]').forEach(e => { e.innerHTML = moodHTML(e.dataset.mood); }); }
+function openMood() {
+  const cur = moodOf(S.profile);
+  let icon = cur?.mood_icon || null, dur = 'day';
+  const body = openModal(`
+    <h2>${ic('sparkle', 22)} 상태 메시지</h2>
+    <p class="note" style="margin:0 0 12px">친구 목록과 대화 화면에 보여요. 정원의 모든 친구가 볼 수 있어요.</p>
+    <div class="chips mood-icons">${MOODS.map(([k, n]) => `<button type="button" class="chip ${icon === k ? 'on' : ''}" data-mi="${k}" aria-pressed="${icon === k}">${ic(k, 16)} ${n}</button>`).join('')}</div>
+    <div class="field" style="margin-top:14px"><label for="moodText">한마디 <small style="font-weight:400;color:var(--ink-faint)">(골라도 되고 안 써도 돼요)</small></label>
+      <input class="input" id="moodText" maxlength="30" value="${esc(cur?.mood_text || '')}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
+    <div class="field" style="margin-top:12px"><span class="label">얼마나 보여 줄까요?</span>
+      <div class="chips mood-icons" id="moodDur" style="margin-top:6px">${[['1h', '1시간'], ['day', '오늘 하루'], ['week', '일주일'], ['keep', '계속']].map(([k, n]) => `<button type="button" data-d="${k}" class="chip ${dur === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="modal-foot" style="margin-top:16px">${cur ? '<button type="button" class="btn ghost" id="moodClear">지우기</button>' : ''}<button type="button" class="btn" id="moodSave">${ic('check', 16)} 저장</button></div>`);
+  $$('[data-mi]', body).forEach(b => b.addEventListener('click', () => {
+    icon = icon === b.dataset.mi ? null : b.dataset.mi;
+    $$('[data-mi]', body).forEach(x => { x.classList.toggle('on', x.dataset.mi === icon); x.setAttribute('aria-pressed', x.dataset.mi === icon); });
+  }));
+  $$('[data-d]', body).forEach(b => b.addEventListener('click', () => { dur = b.dataset.d; $$('[data-d]', body).forEach(x => x.classList.toggle('on', x === b)); }));
+  $('#moodSave', body).addEventListener('click', () => {
+    const text = $('#moodText', body).value.trim();
+    if (!icon && !text) return toast('기분을 고르거나 한마디를 적어 주세요', 'sparkle');
+    const end = new Date();
+    if (dur === 'day') end.setHours(24, 0, 0, 0);
+    saveMood({ mood_icon: icon, mood_text: text || null, mood_until: dur === 'keep' ? null : dur === 'day' ? end.toISOString() : new Date(Date.now() + (dur === '1h' ? 3600e3 : 7 * 86400e3)).toISOString() }, '상태 메시지를 바꿨어요');
+  });
+  $('#moodClear', body)?.addEventListener('click', () => saveMood({ mood_icon: null, mood_text: null, mood_until: null }, '상태 메시지를 지웠어요'));
+}
+async function saveMood(patch, msg) {
+  try {
+    S.profile = await api.updateProfile(patch);
+    closeModal(); renderSidebar(); refreshMood();
+    toast(msg, 'sparkle');
+  } catch (ex) { toast('저장하지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+}
+
 /* ================= 이펙트 ================= */
 function burst(kinds, x = innerWidth / 2, y = innerHeight / 2, n = 14, spread = 160) {
   const fx = $('#fx');
@@ -606,10 +651,12 @@ function renderSidebar() {
   const mine = myCouple();
   sb.innerHTML = `
     <div class="sb-me">${avatar(me)}<div><b>${esc(me.display_name)}</b><small>${mine ? `${ic('heart', 12, '#f0739a')} ${esc(person(partnerOf(mine)).display_name)}님과 커플` : esc(me.bio || '나의 겨울 정원')}</small></div></div>
+    <button type="button" class="sb-mood" id="sbMood">${moodOf(S.profile) ? moodChip(me.id) : `${ic('sparkle', 14)} 상태 메시지 남기기`}</button>
     <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
     ${countdownMini()}`;
   $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
   $('.sb-me', sb).addEventListener('click', () => { closeDrawer(); openMe(); });
+  $('#sbMood', sb).addEventListener('click', () => { closeDrawer(); openMood(); });
   renderBadges();
 }
 function openDrawer() {
@@ -657,7 +704,7 @@ function renderPolicyNotice() {
   let seen = false; try { seen = !!localStorage.getItem(key); } catch { /* 무시 */ }
   el.hidden = seen || !CONFIG.POLICY_NOTICE_UNTIL || Date.now() > new Date(CONFIG.POLICY_NOTICE_UNTIL + 'T23:59:59+09:00');
   if (el.hidden) return;
-  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 신고, 차단, 팔로우, 방명록 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
+  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 신고, 차단, 팔로우, 방명록, 상태 메시지 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
   $('#pnView', el).addEventListener('click', openPrivacy);
   $('#pnClose', el).addEventListener('click', () => { try { localStorage.setItem(key, '1'); } catch { /* 무시 */ } el.hidden = true; });
 }
@@ -1394,7 +1441,7 @@ function renderChat() {
       <section class="room" id="room">
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
-            <div><b>${esc(p.display_name)}</b><small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
+            <div><b>${esc(p.display_name)}</b>${moodChip(p.id)}<small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
             <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini" id="blockBtn" title="${isBlocked(p.id) ? '차단 해제' : '차단하기'}" aria-label="${isBlocked(p.id) ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
@@ -1814,7 +1861,7 @@ function renderFriends() {
     <div class="seg friend-modes">${FRIEND_MODES.map(([k, n]) => `<button type="button" data-fmode="${k}" class="${mode === k ? 'on' : ''}" aria-pressed="${mode === k}">${n}<small>${all.filter(FRIEND_FILTER[k]).length}</small></button>`).join('')}</div>
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend ${isClose(p.id) ? 'is-close' : ''}">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${moodChip(p.id)}${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
           <button type="button" class="kebab" data-a="more" data-id="${esc(p.id)}" title="더 보기" aria-label="${esc(p.display_name)}님 메뉴">${ic('more', 20)}</button></div>
         <p class="bio">${esc(p.bio || '')}</p>
         <div class="f-meta"><span>팔로워 <b>${followersOf(p.id).length}</b> · 팔로잉 <b>${followingOf(p.id).length}</b></span>${followTag(p.id)}</div>
@@ -2078,6 +2125,7 @@ function openMe() {
     <form class="form-grid" id="meForm">
       <div class="field"><label for="mName">이름</label><input class="input" id="mName" maxlength="30" value="${esc(p.display_name)}" required></div>
       <div class="field"><label for="mBio">한 줄 소개</label><input class="input" id="mBio" maxlength="80" value="${esc(p.bio || '')}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
+      <div class="field"><span class="label">${ic('sparkle', 16)} 상태 메시지</span><button type="button" class="btn ghost sm mood-edit" id="mMood">${moodOf(p) ? moodChip(p.id) : '기분과 한마디 남기기'}</button></div>
       <div class="field"><span class="label">${ic('layers', 16)} 멀티프로필 <small style="font-weight:400;color:var(--ink-faint)">${S.multi.profiles.length} / 3</small></span>
         <p class="hint">고른 친구에게만 다른 이름·사진·소개를 보여줘요. 그 친구에게는 기본 프로필이 보이지 않고, 멀티프로필이라는 표시도 나타나지 않아요.</p>
         <div class="multi-list">${S.multi.profiles.map(mp => `<button type="button" class="multi-item" data-mp="${esc(mp.id)}">${avatar({ id: mp.id, display_name: mp.display_name, avatar_url: mp.avatar_url })}<span><b>${esc(mp.display_name)}</b><small>친구 ${viewers(mp.id)}명에게 보여요</small></span>${ic('pen', 15)}</button>`).join('')}
@@ -2104,6 +2152,7 @@ function openMe() {
   };
   $('#mPhoto', body).addEventListener('click', change);
   $('#mPhoto2', body).addEventListener('click', change);
+  $('#mMood', body).addEventListener('click', openMood);
   $('#mGoogle', body)?.addEventListener('click', () => setPhoto(googlePhoto()).catch(ex => { $('#mErr', body).textContent = ex.message; }));
   $('#mNoPhoto', body)?.addEventListener('click', () => setPhoto(null).catch(ex => { $('#mErr', body).textContent = ex.message; }));
   $$('[data-mp]', body).forEach(b => b.addEventListener('click', () => openMultiEditor(S.multi.profiles.find(m => m.id === b.dataset.mp) || null)));
@@ -2244,9 +2293,9 @@ async function goLive() {
       // 실시간 행에는 멀티프로필이 반영되지 않으므로, 내가 받은 이름·사진·소개는 그대로 두고 접속 시각만 갱신
       if (old.id && (old.display_name !== p.display_name || old.avatar_url !== p.avatar_url || (old.bio || null) !== (p.bio || null)) && p.id !== S.me.id) {
         refreshPeople().catch(() => {});
-      } else S.people.set(p.id, { ...old, last_seen_at: p.last_seen_at, status: p.status });
+      } else S.people.set(p.id, { ...old, last_seen_at: p.last_seen_at, status: p.status, mood_icon: p.mood_icon, mood_text: p.mood_text, mood_until: p.mood_until });
       if (p.id === S.me.id) { S.profile = { ...S.profile, ...p }; renderMe(); }
-      refreshSeen();
+      refreshSeen(); refreshMood();
     },
     presence(set) {
       const before = S.online; S.online = set;
@@ -2347,7 +2396,7 @@ async function start() {
     if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
     setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); } }, 5 * 60 * 1000);
-    setInterval(refreshSeen, 30 * 1000); // '3분 전' 같은 글자를 계속 맞춘다
+    setInterval(() => { refreshSeen(); refreshMood(); }, 30 * 1000); // '3분 전' 같은 글자와 상태 메시지 기한을 계속 맞춘다
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {

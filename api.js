@@ -221,8 +221,8 @@ export function createDemoApi() {
   const me = { id: 'me', email: 'demo@example.com', user_metadata: { full_name: '나', avatar_url: '' } };
   const people = [
     { id: 'me', display_name: '눈사람 하나', bio: '겨울이 제일 좋아요', status: 'active' },
-    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active' },
-    { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active' },
+    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중' },
+    { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active', mood_icon: 'book', mood_text: null },
     { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active' },
     { id: 'u4', display_name: '지우', bio: '', status: 'active' },
   ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), ...p }));
