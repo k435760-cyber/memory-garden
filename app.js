@@ -273,60 +273,23 @@ function renderMe() {
 }
 
 /* ================= 정원 ================= */
-function flowerSVG(type, h = 90, seed = '') {
-  const f = FLOWERS[type] || FLOWERS.tulip;
-  const petals = type === 'daisy' ? 10 : type === 'cosmos' ? 8 : type === 'hydrangea' ? 12 : 6;
-  const pr = type === 'daisy' ? 5 : type === 'hydrangea' ? 6 : 8;
-  const dist = type === 'daisy' ? 11 : type === 'hydrangea' ? 9 : 9;
-  let p = '';
-  for (let i = 0; i < petals; i++) {
-    const a = (i / petals) * Math.PI * 2;
-    const rx = type === 'daisy' || type === 'cosmos' ? pr * .7 : pr, ry = type === 'daisy' || type === 'cosmos' ? pr * 1.5 : pr;
-    p += `<ellipse cx="${(Math.cos(a) * dist).toFixed(1)}" cy="${(Math.sin(a) * dist).toFixed(1)}" rx="${rx}" ry="${ry}" transform="rotate(${(a * 180 / Math.PI + 90).toFixed(0)} ${(Math.cos(a) * dist).toFixed(1)} ${(Math.sin(a) * dist).toFixed(1)})" fill="${f.color}" stroke="rgba(150,120,190,.25)" stroke-width=".8"/>`;
-  }
-  if (type === 'tulip') p = `<path d="M-12 -2 C-14 -18 -6 -20 -4 -12 C-2 -22 2 -22 4 -12 C6 -20 14 -18 12 -2 C10 10 -10 10 -12 -2Z" fill="${f.color}" stroke="rgba(170,90,130,.3)"/>`;
-  if (type === 'rose') p = `<circle r="13" fill="${f.color}"/><path d="M-7 -2 C-6 -10 6 -10 7 -2 C7 4 -3 6 -3 0 C-3 -4 3 -4 3 0" fill="none" stroke="${f.center}" stroke-width="1.6" stroke-linecap="round"/>`;
-  const lean = (rand(seed, 9) - .5) * 14;
-  const center = type === 'tulip' || type === 'rose' ? '' : `<circle r="${type === 'hydrangea' ? 4 : 5}" fill="${f.center}"/>`;
-  return `<svg width="${h * .5}" height="${h}" viewBox="-25 -30 50 100"><g class="sway" style="animation-delay:-${(rand(seed, 3) * 4).toFixed(2)}s">
-    <path d="M0 70 Q ${lean} 35 0 0" stroke="#7cc79f" stroke-width="3" fill="none" stroke-linecap="round"/>
-    <path d="M0 45 Q 14 36 18 44 Q 10 50 0 48Z" fill="#9ad9b5"/>
-    <g>${p}${center}</g></g></svg>`;
-}
-function heartSVG(size = 34) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 32 32"><path d="M16 28 C 6 21 2 15 2 10 A 7 7 0 0 1 16 7 A 7 7 0 0 1 30 10 C 30 15 26 21 16 28Z" fill="#ffb3c9" stroke="#fff" stroke-width="2"/><ellipse cx="10" cy="11" rx="3" ry="2" fill="#fff" opacity=".7"/></svg>`;
-}
-function rainbowSVG(w) {
-  const cols = ['#ffb3c1', '#ffd6a5', '#fdffb6', '#caffbf', '#a0e7ff', '#cdb4ff'];
-  const r0 = w / 2;
-  return `<svg width="${w}" height="${r0 + 6}" viewBox="0 0 ${w} ${r0 + 6}">${cols.map((c, i) => `<path d="M ${i * 7 + 3} ${r0 + 3} A ${r0 - i * 7 - 3} ${r0 - i * 7 - 3} 0 0 1 ${w - i * 7 - 3} ${r0 + 3}" stroke="${c}" stroke-width="7" fill="none"/>`).join('')}
-    <circle cx="${w * .12}" cy="${r0}" r="10" fill="#fff"/><circle cx="${w * .2}" cy="${r0 + 2}" r="8" fill="#fff"/><circle cx="${w * .88}" cy="${r0}" r="10" fill="#fff"/><circle cx="${w * .8}" cy="${r0 + 2}" r="8" fill="#fff"/></svg>`;
-}
 function renderGarden() {
   const el = $('#tab-garden');
   const got = S.letters.filter(l => l.recipient_id === S.me.id);
   const sent = S.letters.filter(l => l.sender_id === S.me.id);
   const count = k => got.filter(l => l.kind === k).length;
-  const flowers = got.filter(l => l.kind === 'flower').slice(0, 60);
-  const hearts = got.filter(l => l.kind === 'heart').slice(0, 24);
-  const rainbows = got.filter(l => l.kind === 'rainbow').slice(0, 3);
-  const letters = got.filter(l => l.kind === 'letter').slice(0, 12);
+  // 받은 선물을 아이콘 배지로, 겹치지 않게 칸에 나눠 흩뿌린다
+  const COLS = 8, ROWS = 6;
+  const cells = Array.from({ length: COLS * ROWS }, (_, i) => i)
+    .sort((x, y) => rand('cell', x) - rand('cell', y));
   let items = '';
-  rainbows.forEach((l, i) => {
-    const w = 260 - i * 50;
-    items += `<div class="g-rainbow" style="left:${12 + i * 22 + rand(l.id, 1) * 10}%;top:${20 + i * 6}%;animation-delay:${i * .3}s">${rainbowSVG(w)}</div>`;
-  });
-  flowers.forEach((l, i) => {
-    const x = 6 + rand(l.id, 1) * 88, y = 74 + rand(l.id, 2) * 22, h = 60 + rand(l.id, 4) * 40;
-    items += `<button class="g-item" data-letter="${esc(l.id)}" style="left:${x}%;top:${y}%;z-index:${Math.round(y)};animation-delay:${Math.min(i, 20) * .05}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${flowerSVG(l.style, h, l.id)}</button>`;
-  });
-  hearts.forEach((l, i) => {
-    const x = 8 + rand(l.id, 1) * 84, y = 22 + rand(l.id, 2) * 32;
-    items += `<button class="g-item heart" data-letter="${esc(l.id)}" style="left:${x}%;top:${y}%;animation-delay:${i * .05}s,-${(rand(l.id, 3) * 3).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 하트">${heartSVG(26 + rand(l.id, 5) * 14)}</button>`;
-  });
-  letters.forEach((l, i) => {
-    const x = 10 + rand(l.id, 1) * 70, y = 68 + rand(l.id, 2) * 6;
-    items += `<button class="g-item" data-letter="${esc(l.id)}" style="left:${x}%;top:${y}%;animation-delay:${i * .05}s" title="${esc(person(l.sender_id).display_name)}님의 편지"><span class="g-letter">${ic(l.read_at ? 'mailOpen' : 'mail', 22)}</span></button>`;
+  got.slice(0, COLS * ROWS).forEach((l, i) => {
+    const cell = cells[i], col = cell % COLS, row = Math.floor(cell / COLS);
+    const x = 8 + (col + .5) / COLS * 84 + (rand(l.id, 1) - .5) * 4;
+    const y = 30 + row * 11.5 + (rand(l.id, 2) - .5) * 4;
+    const size = l.kind === 'letter' ? 20 : 18 + Math.round(rand(l.id, 3) * 6);
+    const isNew = !l.read_at ? ' is-new' : '';
+    items += `<button class="g-item tint-${GIFTS[l.kind].tint}${isNew}" data-letter="${esc(l.id)}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;animation-delay:${Math.min(i, 24) * .04}s,-${(rand(l.id, 4) * 4).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}" aria-label="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${l.kind === 'letter' ? ic(l.read_at ? 'mailOpen' : 'mail', size, GIFTS.letter.color) : giftIcon(l, size)}</button>`;
   });
   const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(l.created_at)}</time></li>`).join('');
   el.innerHTML = `
@@ -379,8 +342,8 @@ function renderMailbox() {
 function letterHTML(l, preview = false) {
   const from = person(l.sender_id), to = person(l.recipient_id);
   const paper = l.kind === 'letter' ? (PAPERS[l.style] ? l.style : 'snow') : ({ flower: 'blossom', rainbow: 'snow', heart: 'lavender' })[l.kind];
-  const big = l.kind === 'letter' ? '' : `<div class="gift-big">${l.kind === 'flower' ? flowerSVG(l.style, 150, l.id || 'p') : l.kind === 'rainbow' ? rainbowSVG(220) : heartSVG(110)}</div>
-    <p style="text-align:center;position:relative;margin:4px 0 0;font-family:var(--hand);font-size:22px">${esc(giftLabel(l))} ${l.kind === 'flower' ? '한 송이를' : '하나를'} 보냈어요</p>`;
+  const big = l.kind === 'letter' ? '' : `<div class="gift-big"><span class="gift-badge tint-${GIFTS[l.kind].tint}">${giftIcon(l, 60)}</span></div>
+    <p style="text-align:center;position:relative;margin:10px 0 0;font-family:var(--hand);font-size:22px">${esc(giftLabel(l))} ${l.kind === 'flower' ? '한 송이를' : '하나를'} 보냈어요</p>`;
   return `<div class="letter-open paper-${paper}${preview ? ' still' : ''}">
     <p class="to">To. ${esc(to.display_name)}</p>
     ${big}
