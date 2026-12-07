@@ -1,0 +1,43 @@
+name: Deploy to GitHub Pages
+
+# main 에 반영될 때마다 사이트를 자동으로 배포한다
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect site files
+        run: |
+          mkdir -p _site/vendor
+          cp index.html privacy.html styles.css \
+             app.js api.js config.js icons.js privacy.js protect.js _site/
+          cp vendor/supabase-2.120.0.js vendor/supabase-LICENSE _site/vendor/
+          touch _site/.nojekyll
+          # 파일 하나짜리 버전도 함께 배포 (/single.html)
+          python3 tools/build-single.py _site/single.html
+          ls -la _site
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
