@@ -540,3 +540,28 @@ button.book-card:hover { transform: translateY(-3px); }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 .tl-text small.sched { display: inline; margin-left: 4px; }
+
+/* ---------- 프로필 사진 · 멀티프로필 ---------- */
+.me-head { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; }
+.me-photo { position: relative; flex: none; }
+.avatar.big { width: 76px; height: 76px; font-size: 28px; border: 3px solid #fff; box-shadow: 0 4px 14px rgba(110,110,190,.2); }
+.me-cam { position: absolute; right: -4px; bottom: -4px; width: 30px; height: 30px; border-radius: 50%; border: 2px solid #fff; background: linear-gradient(135deg, #b9a6f5, #f5a3c2); color: #fff; display: grid; place-items: center; padding: 0; box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+.me-photo-acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.me-photo-acts .link-btn { font-size: 13px; }
+.hint { margin: 2px 0 8px; font-size: 12px; color: var(--ink-faint); display: flex; gap: 6px; align-items: flex-start; }
+.multi-list { display: grid; gap: 6px; }
+.multi-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 16px; border: 1px solid var(--line); background: #fff; text-align: left; }
+.multi-item > span:not(.avatar) { flex: 1; min-width: 0; }
+.multi-item .avatar { width: 40px; height: 40px; }
+.multi-item b { display: block; font-size: 14px; } .multi-item small { color: var(--ink-faint); font-size: 12px; }
+.multi-item.add { border-style: dashed; color: #7b74d6; justify-content: flex-start; }
+.multi-item.add span b { font-weight: 700; }
+.multi-item:hover { background: rgba(230,222,253,.4); }
+.multi-friends { display: grid; gap: 4px; max-height: 34vh; overflow-y: auto; padding: 2px; }
+.field .mf { display: flex; flex-direction: row; margin: 0; font-weight: 400; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 14px; cursor: pointer; }
+.mf:hover { background: rgba(230,222,253,.4); }
+.mf input { width: 18px; height: 18px; accent-color: #a993f0; flex: none; }
+.mf .avatar { width: 34px; height: 34px; }
+.mf b { display: block; font-size: 14px; font-weight: 400; } .mf small { color: #a993f0; font-size: 11px; }
+.friend-top small { display: block; }
+.multi-tag { display: inline-flex; align-items: center; gap: 3px; margin: 1px 0; padding: 0 8px; border-radius: 999px; background: var(--lav); color: #6f63d9; font-size: 11px; vertical-align: 2px; }

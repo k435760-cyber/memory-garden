@@ -35,7 +35,41 @@ export async function createSupabaseApi() {
     },
     async updateProfile(patch) { return ok(await sb.from('mg_profiles').update(patch).eq('id', me.id).select().single()); },
     async touch() { await sb.from('mg_profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', me.id); },
-    async profiles() { return ok(await sb.from('mg_profiles').select('id,display_name,avatar_url,bio,status,last_seen_at,created_at').order('display_name')); },
+    // 나에게 보이는 친구 목록 (나에게 지정된 멀티프로필이 있으면 그것으로 보임)
+    async profiles() { return ok(await sb.rpc('mg_people')); },
+    async uploadAvatar(blob, prefix = 'me') {
+      const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+      const path = `${me.id}/${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      ok(await sb.storage.from('mg-avatars').upload(path, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false }));
+      return sb.storage.from('mg-avatars').getPublicUrl(path).data.publicUrl;
+    },
+    async removeAvatar(url) {
+      const mark = '/mg-avatars/';
+      const i = url ? url.indexOf(mark) : -1;
+      if (i < 0) return;
+      const path = decodeURIComponent(url.slice(i + mark.length).split('?')[0]);
+      if (path.startsWith(me.id + '/')) await sb.storage.from('mg-avatars').remove([path]);
+    },
+    async multi() {
+      const [p, m] = await Promise.all([
+        sb.from('mg_multi_profiles').select('id,display_name,avatar_url,bio,created_at').order('created_at'),
+        sb.from('mg_multi_members').select('viewer_id,profile_id'),
+      ]);
+      return { profiles: ok(p), members: ok(m) };
+    },
+    async saveMulti(mp, viewers) {
+      const row = { display_name: mp.display_name, avatar_url: mp.avatar_url || null, bio: mp.bio || null };
+      const saved = mp.id
+        ? ok(await sb.from('mg_multi_profiles').update(row).eq('id', mp.id).select('id,display_name,avatar_url,bio,created_at').single())
+        : ok(await sb.from('mg_multi_profiles').insert({ ...row, owner_id: me.id }).select('id,display_name,avatar_url,bio,created_at').single());
+      // 이 프로필을 볼 친구: 빠진 친구는 지우고, 고른 친구는 (다른 멀티프로필에서 옮겨) 지정
+      let del = sb.from('mg_multi_members').delete().eq('profile_id', saved.id);
+      if (viewers.length) del = del.not('viewer_id', 'in', `(${viewers.join(',')})`);
+      ok(await del);
+      if (viewers.length) ok(await sb.from('mg_multi_members').upsert(viewers.map(v => ({ owner_id: me.id, viewer_id: v, profile_id: saved.id }))));
+      return saved;
+    },
+    async deleteMulti(id) { ok(await sb.from('mg_multi_profiles').delete().eq('id', id)); },
     async letters() {
       return ok(await sb.from('mg_letters').select(LCOLS).order('deliver_at', { ascending: false }).limit(500));
     },
@@ -67,7 +101,14 @@ export async function createSupabaseApi() {
     },
     async markMessagesRead(partner) { return ok(await sb.rpc('mg_mark_messages_read', { p_partner: partner })); },
     async deleteMessage(id) { ok(await sb.from('mg_messages').delete().eq('id', id)); },
-    async leave() { ok(await sb.rpc('mg_leave')); await sb.auth.signOut(); },
+    async leave() {
+      // 올린 프로필 사진 파일부터 지운다
+      try {
+        const files = ok(await sb.storage.from('mg-avatars').list(me.id, { limit: 100 }));
+        if (files.length) await sb.storage.from('mg-avatars').remove(files.map(f => `${me.id}/${f.name}`));
+      } catch { /* 파일이 없거나 이미 지워짐 */ }
+      ok(await sb.rpc('mg_leave')); await sb.auth.signOut();
+    },
 
     async live(h) {
       await sb.realtime.setAuth();
@@ -137,6 +178,7 @@ export function createDemoApi() {
   const visible = l => !(l.recipient_id === 'me' && !l.delivered);
   const lite = l => ({ ...l, ink: undefined, ink_v: l.ink ? 1 : null });
   let gardenData = {};
+  let multi = { profiles: [{ id: 'mp1', display_name: '눈사람', avatar_url: null, bio: '조용히 겨울잠 자는 중', created_at: t(500) }], members: [{ viewer_id: 'u4', profile_id: 'mp1' }] };
   let album = [{ letter_id: 'l2', note: '하린이가 준 첫 꽃', created_at: t(190) }, { letter_id: 'l1', note: null, created_at: t(30) }];
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
@@ -160,6 +202,17 @@ export function createDemoApi() {
     async updateProfile(p) { Object.assign(people[0], p); return people[0]; },
     async touch() {},
     async profiles() { return wait(people.slice()); },
+    async uploadAvatar(blob) { return wait(await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }), 300); },
+    async removeAvatar() {},
+    async multi() { return wait(JSON.parse(JSON.stringify(multi))); },
+    async saveMulti(mp, viewers) {
+      let saved = multi.profiles.find(x => x.id === mp.id);
+      if (!saved) { if (multi.profiles.length >= 3) throw new Error('멀티프로필은 3개까지 만들 수 있어요'); saved = { id: 'mp' + id++, created_at: new Date().toISOString() }; multi.profiles.push(saved); }
+      Object.assign(saved, { display_name: mp.display_name, avatar_url: mp.avatar_url || null, bio: mp.bio || null });
+      multi.members = multi.members.filter(m => m.profile_id !== saved.id && !viewers.includes(m.viewer_id)).concat(viewers.map(v => ({ viewer_id: v, profile_id: saved.id })));
+      return wait({ ...saved });
+    },
+    async deleteMulti(i) { multi.profiles = multi.profiles.filter(x => x.id !== i); multi.members = multi.members.filter(m => m.profile_id !== i); },
     async letters() { return wait(letters.filter(visible).map(lite)); },
     async sendLetter(l) {
       const nowIso = new Date().toISOString();

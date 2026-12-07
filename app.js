@@ -54,7 +54,7 @@ const S = {
   tab: 'garden', mailMode: 'in', mailKind: 'all', friendQuery: '',
   write: { to: null, kind: 'letter', style: 'snow', body: '', mode: 'type', ink: null, when: 'now', at: '' },
   garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
-  settings: loadSettings(), wx: 'clear',
+  settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
   chat: { partner: null, msgs: [], room: null, typing: false, typingTimer: null, sentTyping: 0 },
   live: null, started: false,
 };
@@ -64,7 +64,7 @@ const others = () => [...S.people.values()].filter(p => p.id !== S.me.id);
 
 function avatar(p, cls = '') {
   const on = S.online.has(p.id) && p.id !== S.me?.id ? ' online' : '';
-  const url = typeof p.avatar_url === 'string' && p.avatar_url.startsWith('https://') ? p.avatar_url : null;
+  const url = typeof p.avatar_url === 'string' && /^(https:\/\/|data:image\/(webp|jpeg|png);base64,)/.test(p.avatar_url) ? p.avatar_url : null;
   const inner = url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : esc((p.display_name || '?').trim().slice(0, 1));
   return `<span class="avatar${on} ${cls}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}">${inner}</span>`;
 }
@@ -102,7 +102,7 @@ function flyEnvelope(fromEl, iconHTML) {
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
@@ -176,8 +176,13 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 패치 2</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 프로필 업데이트</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-pink">${ic('camera', 16)}</span>프로필 사진 바꾸기: 내 사진 올리기, Google 사진으로 되돌리기</li>
+      <li><span class="c tint-lav">${ic('layers', 16)}</span>멀티프로필: 고른 친구에게만 다른 이름·사진·소개 보여주기 (친구에게는 표시되지 않아요)</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.0.1 · 패치 2</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('clock', 16)}</span>예약 편지: 12월 31일 밤, 새해 0시처럼 원하는 시각에 도착</li>
       <li><span class="c tint-mint">${ic('brush', 16)}</span>나만의 정원 꾸미기: 테마, 장식 놓기, 끌어서 자리 옮기기</li>
@@ -186,7 +191,7 @@ function openVersion(e) {
       <li><span class="c tint-peach">${ic('pen', 16)}</span>손글씨 편지: 손가락이나 펜으로 직접 쓰기</li>
       <li><span class="c tint-sky">${ic('moon', 16)}</span>실시간 정원: 낮과 밤, 비 오면 물방울, 눈 오면 겨울 정원, 밤 반딧불(설정에서 켜고 끄기)</li>
       <li><span class="c tint-lav">${ic('chat', 16)}</span>메시지 목록이 위아래로 밀리지 않던 문제 수정</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.0.0 · 첫 번째 겨울</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('mail', 16)}</span>디지털 편지함: 받은 편지·보낸 편지, 읽음 표시</li>
@@ -903,6 +908,12 @@ function poke(to, el) {
 }
 
 /* ================= 친구들 ================= */
+// 내가 이 친구에게 보여주는 멀티프로필 (나에게만 보이는 표시)
+function multiTag(id) {
+  const m = S.multi.members.find(x => x.viewer_id === id);
+  const mp = m && S.multi.profiles.find(p => p.id === m.profile_id);
+  return mp ? `<span class="multi-tag" title="이 친구에게는 '${esc(mp.display_name)}' 프로필이 보여요">${ic('layers', 12)} ${esc(mp.display_name)}</span>` : '';
+}
 function renderFriends() {
   const el = $('#tab-friends');
   const q = S.friendQuery.toLowerCase();
@@ -913,7 +924,7 @@ function renderFriends() {
     <input class="input search" id="fq" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}">
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b><small>${S.online.has(p.id) ? '<i class="on-dot"></i>지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}<small>${S.online.has(p.id) ? '<i class="on-dot"></i>지금 정원에 있어요' : '최근 접속 ' + ago(p.last_seen_at)}</small></div></div>
         <p class="bio">${esc(p.bio || '')}</p>
         <div class="friend-actions">
           <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">${ic('mail', 15, GIFTS.letter.color)} 편지</button>
@@ -937,35 +948,156 @@ function renderFriends() {
   }));
 }
 
-/* ================= 내 정보 ================= */
+/* ================= 내 정보 · 프로필 사진 · 멀티프로필 ================= */
+// 고른 사진을 가운데 정사각형으로 잘라 256px 로 줄인다 (webp, 안 되면 jpeg)
+async function squareImage(file, size = 256) {
+  if (!file.type.startsWith('image/')) throw new Error('사진 파일을 골라 주세요');
+  if (file.size > 15 * 1024 * 1024) throw new Error('15MB보다 작은 사진을 골라 주세요');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 읽지 못했어요')); i.src = url; });
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+    let blob = await new Promise(r => c.toBlob(r, 'image/webp', .86));
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .88));
+    return blob;
+  } finally { URL.revokeObjectURL(url); }
+}
+function pickPhoto() {
+  return new Promise(resolve => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp,image/*';
+    inp.addEventListener('change', () => resolve(inp.files[0] || null));
+    inp.click();
+  });
+}
+const googlePhoto = () => { const m = S.me.user_metadata || {}; const u = m.avatar_url || m.picture; return typeof u === 'string' && u.startsWith('https://') ? u : null; };
+const myUpload = u => typeof u === 'string' && (u.includes('/mg-avatars/') || u.startsWith('data:image/'));
+
 function openMe() {
   const p = S.profile;
+  const viewers = id => S.multi.members.filter(m => m.profile_id === id).length;
   const body = openModal(`
-    <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px">${avatar(p, '')}<div><h2 style="margin:0">${esc(p.display_name)}</h2><small style="color:var(--ink-faint)">${esc(S.me.email || '')}</small></div></div>
+    <div class="me-head">
+      <div class="me-photo">${avatar(p, 'big')}<button type="button" class="me-cam" id="mPhoto" aria-label="프로필 사진 바꾸기" title="프로필 사진 바꾸기">${ic('camera', 16)}</button></div>
+      <div><h2 style="margin:0">${esc(p.display_name)}</h2><small style="color:var(--ink-faint)">${esc(S.me.email || '')}</small>
+        <div class="me-photo-acts">
+          <button type="button" class="link-btn underline" id="mPhoto2">사진 바꾸기</button>
+          ${googlePhoto() && p.avatar_url !== googlePhoto() ? '<button type="button" class="link-btn" id="mGoogle">Google 사진으로</button>' : ''}
+          ${p.avatar_url ? '<button type="button" class="link-btn" id="mNoPhoto">사진 없애기</button>' : ''}
+        </div></div>
+    </div>
     <form class="form-grid" id="meForm">
       <div class="field"><label for="mName">이름</label><input class="input" id="mName" maxlength="30" value="${esc(p.display_name)}" required></div>
       <div class="field"><label for="mBio">한 줄 소개</label><input class="input" id="mBio" maxlength="80" value="${esc(p.bio || '')}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
+      <div class="field"><span class="label">${ic('layers', 16)} 멀티프로필 <small style="font-weight:400;color:var(--ink-faint)">${S.multi.profiles.length} / 3</small></span>
+        <p class="hint">고른 친구에게만 다른 이름·사진·소개를 보여줘요. 그 친구에게는 기본 프로필이 보이지 않고, 멀티프로필이라는 표시도 나타나지 않아요.</p>
+        <div class="multi-list">${S.multi.profiles.map(mp => `<button type="button" class="multi-item" data-mp="${esc(mp.id)}">${avatar({ id: mp.id, display_name: mp.display_name, avatar_url: mp.avatar_url })}<span><b>${esc(mp.display_name)}</b><small>친구 ${viewers(mp.id)}명에게 보여요</small></span>${ic('pen', 15)}</button>`).join('')}
+          ${S.multi.profiles.length < 3 ? `<button type="button" class="multi-item add" data-mp="">${ic('layers', 18)}<span><b>멀티프로필 만들기</b></span></button>` : ''}</div>
+      </div>
       <p class="err" id="mErr"></p>
       <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 정원 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
         <button class="btn">저장</button>
       </div>
     </form>`);
+  const setPhoto = async url => {
+    const old = S.profile.avatar_url;
+    S.profile = await api.updateProfile({ avatar_url: url });
+    S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile });
+    if (myUpload(old) && old !== url && !S.multi.profiles.some(m => m.avatar_url === old)) api.removeAvatar(old).catch(() => {});
+    renderMe(); render(); openMe();
+  };
+  const change = async () => {
+    const f = await pickPhoto(); if (!f) return;
+    $('#mErr', body).textContent = '사진을 올리는 중…';
+    try { await setPhoto(await api.uploadAvatar(await squareImage(f), 'me')); toast('프로필 사진을 바꿨어요', 'camera'); }
+    catch (ex) { $('#mErr', body).textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); }
+  };
+  $('#mPhoto', body).addEventListener('click', change);
+  $('#mPhoto2', body).addEventListener('click', change);
+  $('#mGoogle', body)?.addEventListener('click', () => setPhoto(googlePhoto()).catch(ex => { $('#mErr', body).textContent = ex.message; }));
+  $('#mNoPhoto', body)?.addEventListener('click', () => setPhoto(null).catch(ex => { $('#mErr', body).textContent = ex.message; }));
+  $$('[data-mp]', body).forEach(b => b.addEventListener('click', () => openMultiEditor(S.multi.profiles.find(m => m.id === b.dataset.mp) || null)));
   $('#meForm', body).addEventListener('submit', async e => {
     e.preventDefault();
     try {
       S.profile = await api.updateProfile({ display_name: $('#mName', body).value.trim(), bio: $('#mBio', body).value.trim() || null });
-      S.people.set(S.profile.id, S.profile); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
+      S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile }); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
   $('#mSet', body).addEventListener('click', openSettings);
   $('#mOut', body).addEventListener('click', async () => { await api.signOut(); location.href = location.pathname; });
   $('#mLeave', body).addEventListener('click', async () => {
-    const ok = prompt('탈퇴하면 이 서비스의 프로필, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
+    const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
     if (ok !== '탈퇴') return;
     try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
     catch (ex) { $('#mErr', body).textContent = '탈퇴하지 못했어요: ' + ex.message; }
   });
+}
+
+function openMultiEditor(mp) {
+  const draft = { id: mp?.id || null, display_name: mp?.display_name || '', avatar_url: mp?.avatar_url || null, bio: mp?.bio || '' };
+  const chosen = new Set(S.multi.members.filter(m => m.profile_id === draft.id).map(m => m.viewer_id));
+  const elsewhere = id => { const m = S.multi.members.find(x => x.viewer_id === id && x.profile_id !== draft.id); return m && S.multi.profiles.find(p => p.id === m.profile_id); };
+  const draw = () => {
+    const body = openModal(`
+      <h2>${ic('layers', 22)} ${draft.id ? '멀티프로필 고치기' : '멀티프로필 만들기'}</h2>
+      <div class="me-head" style="margin-top:6px">
+        <div class="me-photo">${avatar({ id: draft.id || 'new', display_name: draft.display_name || '?', avatar_url: draft.avatar_url }, 'big')}<button type="button" class="me-cam" id="xPhoto" aria-label="사진 고르기">${ic('camera', 16)}</button></div>
+        <div style="flex:1;display:grid;gap:8px">
+          <input class="input" id="xName" maxlength="30" placeholder="이 친구들에게 보일 이름" value="${esc(draft.display_name)}">
+          <input class="input" id="xBio" maxlength="80" placeholder="한 줄 소개 (선택)" value="${esc(draft.bio)}">
+          ${draft.avatar_url ? '<button type="button" class="link-btn" id="xNoPhoto" style="justify-self:start">사진 없애기</button>' : ''}
+        </div>
+      </div>
+      <div class="field" style="margin-top:14px"><span class="label">이 프로필을 볼 친구 <small id="xCount" style="font-weight:400;color:var(--ink-faint)"></small></span>
+        <input class="input" id="xq" placeholder="이름으로 찾기" style="margin:6px 0 8px">
+        <div class="multi-friends">${others().map(f => { const o = elsewhere(f.id); return `<label class="mf" data-name="${esc(f.display_name.toLowerCase())}"><input type="checkbox" value="${esc(f.id)}" ${chosen.has(f.id) ? 'checked' : ''}>${avatar(f)}<span><b>${esc(f.display_name)}</b>${o ? `<small>지금은 '${esc(o.display_name)}' 프로필이 보여요</small>` : ''}</span></label>`; }).join('') || '<p class="empty">아직 다른 친구가 없어요</p>'}</div>
+      </div>
+      <p class="hint">${ic('lock', 14)} 고른 친구에게는 기본 프로필 대신 이 프로필만 보여요. 멀티프로필이라는 사실은 친구에게 알려지지 않아요.</p>
+      <p class="err" id="xErr"></p>
+      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
+        <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="xBack">돌아가기</button>${draft.id ? '<button type="button" class="btn ghost sm" id="xDel" style="color:#d6456e">삭제</button>' : ''}</div>
+        <button type="button" class="btn" id="xSave">${ic('check', 16)} 저장</button>
+      </div>`);
+    const keep = () => { draft.display_name = $('#xName', body).value; draft.bio = $('#xBio', body).value; };
+    const count = () => { $('#xCount', body).textContent = `${chosen.size}명`; };
+    count();
+    $$('.mf input', body).forEach(c => c.addEventListener('change', () => { c.checked ? chosen.add(c.value) : chosen.delete(c.value); count(); }));
+    $('#xq', body).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.mf', body).forEach(l => { l.hidden = q && !l.dataset.name.includes(q); }); });
+    $('#xPhoto', body).addEventListener('click', async () => {
+      keep(); const f = await pickPhoto(); if (!f) return;
+      $('#xErr', body).textContent = '사진을 올리는 중…';
+      try { draft.avatar_url = await api.uploadAvatar(await squareImage(f), 'multi'); draw(); }
+      catch (ex) { $('#xErr', body).textContent = '사진을 올리지 못했어요: ' + (ex.message || ex); }
+    });
+    $('#xNoPhoto', body)?.addEventListener('click', () => { keep(); draft.avatar_url = null; draw(); });
+    $('#xBack', body).addEventListener('click', openMe);
+    $('#xDel', body)?.addEventListener('click', async () => {
+      if (!confirm('이 멀티프로필을 삭제할까요? 지정한 친구들에게는 다시 기본 프로필이 보여요.')) return;
+      try {
+        await api.deleteMulti(draft.id);
+        if (myUpload(mp?.avatar_url)) api.removeAvatar(mp.avatar_url).catch(() => {});
+        S.multi = await api.multi(); openMe(); toast('멀티프로필을 삭제했어요', 'trash'); if (S.tab === 'friends') renderFriends();
+      } catch (ex) { $('#xErr', body).textContent = ex.message; }
+    });
+    $('#xSave', body).addEventListener('click', async e => {
+      keep();
+      const name = draft.display_name.trim();
+      if (!name) return ($('#xErr', body).textContent = '이름을 적어 주세요.');
+      e.currentTarget.disabled = true;
+      try {
+        await api.saveMulti({ ...draft, display_name: name, bio: draft.bio.trim() }, [...chosen]);
+        if (mp && myUpload(mp.avatar_url) && mp.avatar_url !== draft.avatar_url) api.removeAvatar(mp.avatar_url).catch(() => {});
+        S.multi = await api.multi(); openMe(); toast('멀티프로필을 저장했어요', 'layers'); if (S.tab === 'friends') renderFriends();
+      } catch (ex) { e.currentTarget.disabled = false; $('#xErr', body).textContent = '저장하지 못했어요: ' + (ex.message || ex); }
+    });
+  };
+  draw();
 }
 $('#meBtn').addEventListener('click', openMe);
 
@@ -1069,6 +1201,7 @@ async function start() {
     // 꾸미기·앨범은 없어도 정원은 열리도록 따로 불러온다
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
+    api.multi().then(m => { S.multi = m; if (S.tab === 'friends') renderFriends(); }).catch(() => {});
     refreshSky();
     setInterval(refreshSky, 15 * 60 * 1000);
     let lastPhase = phaseOf(S.settings);
@@ -1076,7 +1209,7 @@ async function start() {
     setTab(location.hash.slice(1) || 'garden', false);
     goLive().catch(e => console.warn('realtime', e));
     api.touch();
-    setInterval(() => api.touch(), 5 * 60 * 1000);
+    setInterval(() => { api.touch(); if (!document.hidden) refreshPeople().catch(() => {}); }, 5 * 60 * 1000);
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
@@ -1093,6 +1226,7 @@ document.addEventListener('visibilitychange', async () => {
   markRoomRead();
   if (Date.now() - hiddenAt < 30000) return;
   try {
+    refreshPeople().catch(() => {});
     const fresh = await api.letters();
     const local = new Map(S.letters.map(l => [l.id, l]));
     const added = fresh.filter(l => !local.has(l.id) && l.recipient_id === S.me.id);
