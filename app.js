@@ -301,7 +301,7 @@ function gardenSpots(got, g) {
   return got.slice(0, GCOLS * GROWS).map((l, i) => {
     const cell = cells[i], col = cell % GCOLS, row = Math.floor(cell / GCOLS);
     const saved = g.pos?.[l.id];
-    return { l, i, x: saved ? saved[0] : 8 + (col + .5) / GCOLS * 84 + (rand(l.id, 1) - .5) * 4, y: saved ? saved[1] : 30 + row * 11.5 + (rand(l.id, 2) - .5) * 4 };
+    return { l, i, x: saved ? saved[0] : 8 + (col + .5) / GCOLS * 84 + (rand(l.id, 1) - .5) * 4, y: saved ? saved[1] : 34 + row * 11 + (rand(l.id, 2) - .5) * 4 };
   });
 }
 function skyLabel() {
@@ -1041,8 +1041,8 @@ function openMe() {
           ${S.multi.profiles.length < 3 ? `<button type="button" class="multi-item add" data-mp="">${ic('layers', 18)}<span><b>멀티프로필 만들기</b></span></button>` : ''}</div>
       </div>
       <p class="err" id="mErr"></p>
-      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 정원 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
+      <div class="modal-foot">
+        <div class="sub"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 정원 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
         <button class="btn">저장</button>
       </div>
     </form>`);
@@ -1102,8 +1102,8 @@ function openMultiEditor(mp) {
       </div>
       <p class="hint">${ic('lock', 14)} 고른 친구에게는 기본 프로필 대신 이 프로필만 보여요. 멀티프로필이라는 사실은 친구에게 알려지지 않아요.</p>
       <p class="err" id="xErr"></p>
-      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
-        <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="xBack">돌아가기</button>${draft.id ? '<button type="button" class="btn ghost sm" id="xDel" style="color:#d6456e">삭제</button>' : ''}</div>
+      <div class="modal-foot">
+        <div class="sub"><button type="button" class="btn ghost sm" id="xBack">돌아가기</button>${draft.id ? '<button type="button" class="btn ghost sm" id="xDel" style="color:#d6456e">삭제</button>' : ''}</div>
         <button type="button" class="btn" id="xSave">${ic('check', 16)} 저장</button>
       </div>`);
     const keep = () => { draft.display_name = $('#xName', body).value; draft.bio = $('#xBio', body).value; };
