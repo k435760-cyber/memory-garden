@@ -103,6 +103,11 @@ export async function createSupabaseApi() {
     async hideLetter(id) { ok(await sb.rpc('mg_hide_letter', { p_id: id })); },
     async conversations() { return ok(await sb.rpc('mg_conversations')); },
     async wrapped(year) { return ok(await sb.rpc('mg_wrapped', { p_year: year })); },
+    async couples() { return ok(await sb.from('mg_couples').select('id,a,b,status,created_at,accepted_at')); },
+    async coupleRequest(partner) { ok(await sb.rpc('mg_couple_request', { p_partner: partner })); },
+    async coupleRespond(id, accept) { ok(await sb.rpc('mg_couple_respond', { p_id: id, p_accept: accept })); },
+    async coupleEnd(id) { ok(await sb.rpc('mg_couple_end', { p_id: id })); },
+    async report(target, reason, detail) { ok(await sb.rpc('mg_report', { p_target: target, p_reason: reason, p_detail: detail || '' })); },
     async messagesWith(partner, before) {
       let q = sb.from('mg_messages').select('*')
         .or(`and(sender_id.eq.${me.id},recipient_id.eq.${partner}),and(sender_id.eq.${partner},recipient_id.eq.${me.id})`)
@@ -156,6 +161,7 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.messageUpdate?.(p.new))
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_messages' }, p => h.messageDelete?.(p.old))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_profiles' }, p => h.profile?.(p.new?.id ? p.new : null))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_couples' }, p => h.couples?.(p))
         .subscribe();
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
@@ -225,6 +231,12 @@ export function createDemoApi() {
     { id: 'm5', sender_id: 'me', recipient_id: 'u2', body: '사진 찍어서 보내줄게', created_at: t(1488), read_at: null },
   ];
   let h = {};
+  // 데모: 서윤·하린은 커플, 도현이 나에게 커플 공개를 신청해 둔 상태
+  let couples = [
+    { id: 'c1', a: 'u1', b: 'u3', status: 'accepted', created_at: t(9000), accepted_at: t(8900) },
+    { id: 'c2', a: 'u2', b: 'me', status: 'pending', created_at: t(30), accepted_at: null },
+  ];
+  const reports = [];
   let id = 100;
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -269,6 +281,31 @@ export function createDemoApi() {
     async albumRemove(letterId) { album = album.filter(a => a.letter_id !== letterId); },
     async markLetterRead(i) { const l = letters.find(x => x.id === i); if (l) l.read_at ||= new Date().toISOString(); },
     async hideLetter(i) { letters = letters.filter(x => x.id !== i); },
+    async couples() { return wait(couples.map(c => ({ ...c }))); },
+    async coupleRequest(partner) {
+      if (couples.some(c => c.status === 'accepted' && [c.a, c.b].includes('me'))) throw new Error('이미 커플로 공개되어 있어요');
+      if (couples.some(c => c.status === 'accepted' && [c.a, c.b].includes(partner))) throw new Error('상대가 이미 다른 사람과 커플로 공개되어 있어요');
+      if (couples.some(c => [c.a, c.b].includes('me') && [c.a, c.b].includes(partner))) throw new Error('이미 신청이 오가고 있어요');
+      couples = couples.filter(c => !(c.a === 'me' && c.status === 'pending'));
+      const c = { id: 'c' + id++, a: 'me', b: partner, status: 'pending', created_at: new Date().toISOString(), accepted_at: null };
+      couples.push(c); h.couples?.({});
+      // 데모: 상대가 4초 뒤 수락
+      setTimeout(() => { if (couples.includes(c)) { c.status = 'accepted'; c.accepted_at = new Date().toISOString(); couples = couples.filter(x => x === c || x.status === 'accepted' || ![x.a, x.b].some(v => [c.a, c.b].includes(v))); h.couples?.({ eventType: 'UPDATE', new: c }); } }, 4000);
+      return wait(null, 200);
+    },
+    async coupleRespond(cid, accept) {
+      const c = couples.find(x => x.id === cid && x.b === 'me' && x.status === 'pending');
+      if (!c) throw new Error('이미 처리된 신청이에요');
+      if (!accept) couples = couples.filter(x => x !== c);
+      else {
+        if (couples.some(x => x.status === 'accepted' && [x.a, x.b].some(v => [c.a, c.b].includes(v)))) throw new Error('둘 중 한 사람이 이미 커플로 공개되어 있어요');
+        c.status = 'accepted'; c.accepted_at = new Date().toISOString();
+        couples = couples.filter(x => x === c || x.status === 'accepted' || ![x.a, x.b].some(v => [c.a, c.b].includes(v)));
+      }
+      return wait(null, 200);
+    },
+    async coupleEnd(cid) { couples = couples.filter(x => !(x.id === cid && [x.a, x.b].includes('me'))); return wait(null, 200); },
+    async report(target, reason, detail) { reports.push({ target, reason, detail, at: Date.now() }); return wait(null, 300); },
     async wrapped(year) {
       const inY = d => new Date(d).getFullYear() === year;
       const L = letters.filter(l => (l.delivered ?? true) && inY(l.deliver_at || l.created_at));

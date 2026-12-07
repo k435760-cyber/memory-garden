@@ -8,7 +8,7 @@ export const CITIES = {
 export const WX_NAMES = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' };
 export const PHASE_NAMES = { dawn: '새벽', day: '낮', dusk: '노을', night: '밤' };
 const SET_KEY = 'mg-settings', WX_KEY = 'mg-weather';
-const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true };
+const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true, nav: 'side', countdown: true, sound: true };
 
 export function loadSettings() {
   try { return { ...SET_DEFAULT, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch { return { ...SET_DEFAULT }; }

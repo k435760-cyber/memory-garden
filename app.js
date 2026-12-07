@@ -72,6 +72,7 @@ const S = {
   garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
   settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
   chat: { partner: null, msgs: [], room: null, typing: false, typingTimer: null, sentTyping: 0 },
+  couples: [],
   live: null, started: false,
 };
 const person = id => S.people.get(id) || { id, display_name: '알 수 없음', avatar_url: null };
@@ -131,7 +132,7 @@ function flyEnvelope(fromEl, iconHTML) {
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
-  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky' }[icon] || 'sky';
+  const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
   if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
   $('#toasts').appendChild(t);
@@ -139,6 +140,7 @@ function toast(html, icon = 'snowflake', onClick) {
   setTimeout(dismiss, 4200);
 }
 function chime() {
+  if (S.settings.sound === false) return;
   try {
     const ctx = chime.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
     [880, 1318.5].forEach((f, i) => {
@@ -220,13 +222,22 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 연말 결산</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 패치 III</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-lav">${ic('menu', 16)}</span>사이드바: 왼쪽 메뉴로 탭 이동 (휴대폰은 왼쪽 위 메뉴 버튼). 설정에서 위쪽 가로 탭으로 바꿀 수 있어요</li>
+      <li><span class="c tint-sky">${ic('settings', 16)}</span>설정 메뉴: 화면·정원·커플 공개·계정을 한곳에서</li>
+      <li><span class="c tint-butter">${ic('party', 16)}</span>새해 카운트다운: 남은 시간, 마지막 10초, 0시 축하 효과</li>
+      <li><span class="c tint-pink">${ic('heart', 16)}</span>커플 공개: 서로 동의하면 "A와 B님이 커플이에요"로 친구들에게 보여요</li>
+      <li><span class="c tint-peach">${ic('flag', 16)}</span>대화 신고: 대화방 오른쪽 위 깃발 버튼</li>
+      <li><span class="c tint-mint">${ic('check', 16)}</span>편지함에서 앨범 핀과 도착 시각이 겹치던 문제 수정</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.0.4 · 연말 결산</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('sparkle', 16)}</span>올해의 정원 결산: 주고받은 편지·꽃·무지개·하트, 가장 많이 이야기한 친구, 가장 따뜻했던 달, 꽃 도감을 한 장으로 (정원 탭, 12월~1월)</li>
       <li><span class="c tint-mint">${ic('image', 16)}</span>결산 카드를 이미지로 저장하거나 공유하기</li>
       <li><span class="c tint-lav">${ic('lock', 16)}</span>팝업이 열려 있을 때 뒤 화면이 스크롤되던 문제 수정</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.0.3 · 대화 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-pink">${ic('image', 16)}</span>채팅 사진 보내기: + 버튼으로 한 번에 10장까지</li>
@@ -318,12 +329,14 @@ function onboarding() {
 }
 
 /* ================= 탭 ================= */
+const NAV = [['garden', '정원', 'flower'], ['mailbox', '편지함', 'mail'], ['write', '보내기', 'pen'], ['chat', '메시지', 'chat'],
+  ['friends', '친구들', 'users'], ['album', '앨범', 'album'], ['book', '도감', 'book'], ['settings', '설정', 'settings']];
 function setTab(tab, push = true) {
-  if (!['garden', 'mailbox', 'write', 'chat', 'friends', 'album', 'book'].includes(tab)) tab = 'garden';
+  if (!NAV.some(n => n[0] === tab)) tab = 'garden';
   if (tab !== 'garden') S.editing = null;
   if (tab !== 'chat') document.documentElement.classList.remove('chat-full');
   S.tab = tab;
-  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $$('.tabs button, .sb-nav button, #gearBtn').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.panel').forEach(p => p.classList.toggle('on', p.dataset.panel === tab));
   if (push && location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
   render(tab);
@@ -332,15 +345,53 @@ function setTab(tab, push = true) {
 $$('[data-tab]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); setTab(b.dataset.tab); }));
 addEventListener('hashchange', () => S.started && setTab(location.hash.slice(1), false));
 
+/* ================= 사이드바 · 메뉴 모양 ================= */
+function applyLayout() {
+  const side = S.settings.nav !== 'top';
+  document.documentElement.classList.toggle('nav-side', side);
+  document.documentElement.classList.toggle('nav-top', !side);
+  if (!side) closeDrawer();
+}
+function renderSidebar() {
+  const sb = $('#sidebar');
+  if (!sb || !S.started || !S.me) return;
+  const me = S.profile || { id: S.me.id, display_name: '나' };
+  const mine = myCouple();
+  sb.innerHTML = `
+    <div class="sb-me">${avatar(me)}<div><b>${esc(me.display_name)}</b><small>${mine ? `${ic('heart', 12, '#f0739a')} ${esc(person(partnerOf(mine)).display_name)}님과 커플` : esc(me.bio || '나의 겨울 정원')}</small></div></div>
+    <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
+    ${countdownMini()}`;
+  $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
+  $('.sb-me', sb).addEventListener('click', () => { closeDrawer(); openMe(); });
+  renderBadges();
+}
+function openDrawer() {
+  document.documentElement.classList.add('sb-open');
+  $('#sbBackdrop').hidden = false; $('#menuBtn').setAttribute('aria-expanded', 'true');
+  lockScroll();
+  setTimeout(() => $('.sb-nav .on')?.focus({ preventScroll: true }), 50);
+}
+function closeDrawer() {
+  if (!document.documentElement.classList.contains('sb-open')) return;
+  document.documentElement.classList.remove('sb-open');
+  $('#sbBackdrop').hidden = true; $('#menuBtn').setAttribute('aria-expanded', 'false');
+  if (!modal.open) unlockScroll();
+}
+$('#menuBtn').addEventListener('click', () => document.documentElement.classList.contains('sb-open') ? closeDrawer() : openDrawer());
+$('#sbBackdrop').addEventListener('click', closeDrawer);
+addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+matchMedia('(min-width: 901px)').addEventListener('change', closeDrawer);
+
 function render(which = S.tab) {
-  ({ garden: renderGarden, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends, album: renderAlbum, book: renderBook })[which]?.();
+  ({ garden: renderGarden, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends, album: renderAlbum, book: renderBook, settings: renderSettings })[which]?.();
   renderBadges();
 }
 function renderBadges() {
   const unreadMail = S.letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
   const unreadChat = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
-  for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat]]) {
-    const d = $(`[data-badge="${k}"]`); d.hidden = !n; d.textContent = n > 99 ? '99+' : n;
+  const couple = incomingCouples().length;
+  for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat], ['settings', couple], ['any', unreadMail + unreadChat + couple]]) {
+    $$(`[data-badge="${k}"]`).forEach(d => { d.hidden = !n; d.textContent = n > 99 ? '99+' : n; });
   }
   const total = unreadMail + unreadChat;
   document.title = (total ? `(${total}) ` : '') + 'Memory Garden · 겨울 편지 정원';
@@ -349,6 +400,18 @@ function renderMe() {
   $('#meBtn').innerHTML = avatar(S.profile || { id: S.me.id, display_name: '나' });
   $('#pendingBanner').hidden = isActive();
   $('#demoBanner').hidden = !api.demo;
+  renderPolicyNotice();
+  renderSidebar();
+}
+// 개인정보 처리방침 개정 안내 (시행 7일 전부터, 닫으면 이 기기에서는 다시 안 보임)
+function renderPolicyNotice() {
+  const el = $('#policyBanner'), key = 'mg-policy-seen-' + CONFIG.POLICY_VERSION;
+  let seen = false; try { seen = !!localStorage.getItem(key); } catch { /* 무시 */ }
+  el.hidden = seen || !CONFIG.POLICY_NOTICE_UNTIL || Date.now() > new Date(CONFIG.POLICY_NOTICE_UNTIL + 'T23:59:59+09:00');
+  if (el.hidden) return;
+  el.innerHTML = `${ic('bell', 16)}<span>개인정보 처리방침이 <b>${esc(CONFIG.POLICY_EFFECTIVE_DATE)}</b>부터 바뀌어요 (커플 공개, 대화 신고 항목 추가). <button type="button" class="link-btn underline" id="pnView">자세히 보기</button></span><button type="button" class="pn-x" id="pnClose" aria-label="안내 닫기">${ic('x', 14)}</button>`;
+  $('#pnView', el).addEventListener('click', openPrivacy);
+  $('#pnClose', el).addEventListener('click', () => { try { localStorage.setItem(key, '1'); } catch { /* 무시 */ } el.hidden = true; });
 }
 
 /* ================= 정원 ================= */
@@ -422,6 +485,7 @@ function renderGarden() {
   const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(at(l))}</time></li>`).join('');
   const wy = wrappedYear();
   el.innerHTML = `
+    ${editing ? '' : countdownCard()}
     ${!editing && wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
       <span class="wb-ic">${ic('sparkle', 26, '#e77fa6')}</span>
       <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
@@ -456,6 +520,7 @@ function renderGarden() {
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
   $('#skyChip', el).addEventListener('click', openSettings);
   $('#wrappedBtn', el)?.addEventListener('click', openWrapped);
+  $('#nyLetter', el)?.addEventListener('click', nyLetter);
   if (!editing) {
     $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
     $('#decoBtn', el).addEventListener('click', () => { S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
@@ -509,29 +574,216 @@ async function refreshSky() {
   if (S.tab === 'garden') renderGarden();
 }
 function applyBgSnow() { $('#snow').hidden = !S.settings.bgSnow; }
-function openSettings() {
+const segRow = (name, opts) => `<div class="seg">${opts.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" class="${S.settings[name] === v ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+const toggleRow = (key, icon, title, desc) => `<div class="set-row"><div><b>${ic(icon, 16)} ${title}</b><small>${desc}</small></div><label class="switch"><input type="checkbox" data-toggle="${key}" ${S.settings[key] ? 'checked' : ''} aria-label="${title}"><i></i></label></div>`;
+function gardenRows() {
   const set = S.settings;
-  const radio = (name, opts) => `<div class="seg">${opts.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" class="${set[name] === v ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  return `${toggleRow('fireflies', 'sparkle', '밤 반딧불', '밤(19시~5시)이 되면 정원에 반딧불이 날아다녀요')}
+    <div class="set-row col"><div><b>${ic('cloud', 16)} 날씨</b><small>비가 오면 꽃에 물방울이, 눈이 오면 겨울 정원이 돼요</small></div>${segRow('weather', [['auto', '실제 날씨'], ['clear', '맑음'], ['rain', '비'], ['snow', '눈']])}</div>
+    <div class="set-row col" data-city ${set.weather === 'auto' ? '' : 'hidden'}><div><b>${ic('pin', 16)} 지역</b><small>선택한 도시의 현재 날씨를 Open-Meteo에서 받아와요. 기기의 위치 정보는 사용하지 않아요.</small></div>
+      <select class="input" data-citysel aria-label="지역">${Object.entries(CITIES).map(([k, [n]]) => `<option value="${k}" ${set.city === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="set-row col"><div><b>${ic('clock', 16)} 시간</b><small>자동이면 지금 시각에 따라 새벽·낮·노을·밤으로 바뀌어요</small></div>${segRow('time', [['auto', '자동'], ['day', '항상 낮'], ['night', '항상 밤']])}</div>`;
+}
+function bindSettingRows(root) {
+  const changed = key => {
+    saveSettings(S.settings); applyBgSnow();
+    if (key === 'nav') applyLayout();
+    if (key === 'countdown') { renderSidebar(); $('#nyOverlay').hidden = true; }
+    if (['weather', 'city', 'time', 'fireflies'].includes(key)) refreshSky();
+  };
+  $$('[data-toggle]', root).forEach(c => c.addEventListener('change', () => { S.settings[c.dataset.toggle] = c.checked; changed(c.dataset.toggle); }));
+  $$('[data-set]', root).forEach(b => b.addEventListener('click', () => {
+    S.settings[b.dataset.set] = b.dataset.v;
+    $$(`[data-set="${b.dataset.set}"]`, root).forEach(x => x.classList.toggle('on', x === b));
+    const city = $('[data-city]', root); if (city) city.hidden = S.settings.weather !== 'auto';
+    changed(b.dataset.set);
+  }));
+  $('[data-citysel]', root)?.addEventListener('change', e => { S.settings.city = e.target.value; changed('city'); });
+}
+function openSettings() {
   const body = openModal(`
     <h2>${ic('settings', 22)} 정원 설정</h2>
-    <p style="margin:0 0 12px;color:var(--ink-faint);font-size:13px">이 기기에만 저장돼요.</p>
-    <div class="set-list">
-      <div class="set-row"><div><b>${ic('sparkle', 16)} 밤 반딧불</b><small>밤(19시~5시)이 되면 정원에 반딧불이 날아다녀요</small></div><label class="switch"><input type="checkbox" data-toggle="fireflies" ${set.fireflies ? 'checked' : ''}><i></i></label></div>
-      <div class="set-row"><div><b>${ic('snowflake', 16)} 배경 눈 내리기</b><small>화면 전체에 내리는 눈</small></div><label class="switch"><input type="checkbox" data-toggle="bgSnow" ${set.bgSnow ? 'checked' : ''}><i></i></label></div>
-      <div class="set-row col"><div><b>${ic('cloud', 16)} 날씨</b><small>비가 오면 꽃에 물방울이, 눈이 오면 겨울 정원이 돼요</small></div>${radio('weather', [['auto', '실제 날씨'], ['clear', '맑음'], ['rain', '비'], ['snow', '눈']])}</div>
-      <div class="set-row col" id="cityRow" ${set.weather === 'auto' ? '' : 'hidden'}><div><b>${ic('pin', 16)} 지역</b><small>선택한 도시의 현재 날씨를 Open-Meteo에서 받아와요. 기기의 위치 정보는 사용하지 않아요.</small></div>
-        <select class="input" id="citySel">${Object.entries(CITIES).map(([k, [n]]) => `<option value="${k}" ${set.city === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      <div class="set-row col"><div><b>${ic('clock', 16)} 시간</b><small>자동이면 지금 시각에 따라 새벽·낮·노을·밤으로 바뀌어요</small></div>${radio('time', [['auto', '자동'], ['day', '항상 낮'], ['night', '항상 밤']])}</div>
-    </div>`);
-  const changed = () => { saveSettings(S.settings); applyBgSnow(); refreshSky(); };
-  $$('[data-toggle]', body).forEach(c => c.addEventListener('change', () => { S.settings[c.dataset.toggle] = c.checked; changed(); }));
-  $$('[data-set]', body).forEach(b => b.addEventListener('click', () => {
-    S.settings[b.dataset.set] = b.dataset.v;
-    $$(`[data-set="${b.dataset.set}"]`, body).forEach(x => x.classList.toggle('on', x === b));
-    $('#cityRow', body).hidden = S.settings.weather !== 'auto';
-    changed();
+    <p style="margin:0 0 12px;color:var(--ink-faint);font-size:13px">이 기기에만 저장돼요. 다른 설정은 <button type="button" class="link-btn underline" id="toAll">설정 메뉴</button>에 있어요.</p>
+    <div class="set-list">${gardenRows()}${toggleRow('bgSnow', 'snowflake', '배경 눈 내리기', '화면 전체에 내리는 눈')}</div>`);
+  bindSettingRows(body);
+  $('#toAll', body).addEventListener('click', () => { closeModal(); setTab('settings'); });
+}
+
+/* ================= 설정 메뉴 ================= */
+function renderSettings() {
+  const el = $('#tab-settings');
+  el.innerHTML = `
+    <div class="section-title"><h2>설정</h2><p>화면, 정원, 커플 공개, 계정</p></div>
+    <div class="settings-grid">
+      <div class="card set-card"><h3>${ic('layers', 18)} 화면</h3><div class="set-list">
+        <div class="set-row col"><div><b>${ic('menu', 16)} 메뉴 모양</b><small>사이드바는 휴대폰에서 왼쪽 위 메뉴 버튼으로 열려요</small></div>${segRow('nav', [['side', '사이드바'], ['top', '위쪽 가로 탭']])}</div>
+        ${toggleRow('countdown', 'party', '새해 카운트다운', '12월에는 정원과 사이드바에 새해까지 남은 시간이 보여요')}
+        ${toggleRow('bgSnow', 'snowflake', '배경 눈 내리기', '화면 전체에 내리는 눈')}
+        ${toggleRow('sound', 'sparkle', '알림 소리', '편지·메시지가 오면 작은 종소리가 나요')}
+      </div></div>
+      <div class="card set-card"><h3>${ic('flower', 18)} 정원</h3><div class="set-list">${gardenRows()}</div></div>
+      <div class="card set-card" id="coupleCard">${coupleHTML()}</div>
+      <div class="card set-card"><h3>${ic('user', 18)} 계정</h3>
+        <div class="set-acts">
+          <button type="button" class="btn ghost sm" id="sProfile">${ic('pen', 15)} 프로필·멀티프로필</button>
+          <button type="button" class="btn ghost sm" id="sOut">${ic('logout', 15)} 로그아웃</button>
+          <button type="button" class="btn ghost sm danger" id="sLeave">회원 탈퇴</button>
+        </div><p class="err" id="sErr"></p></div>
+      <div class="card set-card"><h3>${ic('info', 18)} 정보</h3>
+        <div class="set-acts"><button type="button" class="btn ghost sm" id="sVer">version ${esc(CONFIG.VERSION)}</button><button type="button" class="btn ghost sm" id="sPriv">${ic('lock', 15)} 개인정보 처리방침</button></div>
+        <p class="note">화면·정원 설정은 이 기기에만 저장돼요.</p>
+        <p class="note">문의: ${esc(CONFIG.CONTACT_EMAIL)}</p></div>
+    </div>`;
+  bindSettingRows(el);
+  bindCouple($('#coupleCard', el));
+  $('#sProfile', el).addEventListener('click', openMe);
+  $('#sOut', el).addEventListener('click', signOutNow);
+  $('#sLeave', el).addEventListener('click', () => leaveNow($('#sErr', el)));
+  $('#sVer', el).addEventListener('click', openVersion);
+  $('#sPriv', el).addEventListener('click', openPrivacy);
+}
+async function signOutNow() { await api.signOut(); location.href = location.pathname; }
+async function leaveNow(errEl) {
+  const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 커플 공개, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
+  if (ok !== '탈퇴') return;
+  try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
+  catch (ex) { errEl.textContent = '탈퇴하지 못했어요: ' + ex.message; }
+}
+
+/* ================= 커플 공개 ================= */
+const myCouple = () => S.couples.find(c => c.status === 'accepted' && (c.a === S.me.id || c.b === S.me.id));
+const partnerOf = c => (c.a === S.me.id ? c.b : c.a);
+const coupleWith = id => { const c = S.couples.find(x => x.status === 'accepted' && (x.a === id || x.b === id)); return c ? (c.a === id ? c.b : c.a) : null; };
+const incomingCouples = () => S.couples.filter(c => c.status === 'pending' && c.b === S.me?.id && S.people.has(c.a));
+const outgoingCouple = () => S.couples.find(c => c.status === 'pending' && c.a === S.me.id);
+const andName = n => `<b>${esc(n)}</b>${josa(n, '과/와').slice(n.length)}`;
+function coupleHTML() {
+  const mine = myCouple(), out = outgoingCouple(), inc = incomingCouples();
+  let body;
+  if (mine) {
+    const p = person(partnerOf(mine));
+    body = `<div class="couple-now">${avatar(S.profile || { id: S.me.id, display_name: '나' })}<span class="couple-heart">${ic('heart', 18, '#f0739a')}</span>${avatar(p)}
+      <p><b>${esc(p.display_name)}</b>님과 커플로 공개 중이에요<small>${new Date(mine.accepted_at || mine.created_at).toLocaleDateString('ko-KR')}부터</small></p></div>
+      <button type="button" class="btn ghost sm" data-cend="${esc(mine.id)}">커플 해제</button>`;
+  } else {
+    const choices = others().filter(p => !coupleWith(p.id)).sort((a, b) => a.display_name.localeCompare(b.display_name, 'ko'));
+    body = inc.map(c => `<div class="couple-req">${avatar(person(c.a))}<p><b>${esc(person(c.a).display_name)}</b>님이 커플 공개를 신청했어요</p>
+        <div class="acts"><button type="button" class="btn sm" data-cacc="${esc(c.id)}">${ic('heart', 14)} 수락</button><button type="button" class="btn ghost sm" data-cdec="${esc(c.id)}">거절</button></div></div>`).join('') +
+      (out ? `<div class="couple-req">${avatar(person(out.b))}<p><b>${esc(person(out.b).display_name)}</b>님에게 신청했어요. 수락을 기다리는 중이에요</p><div class="acts"><button type="button" class="btn ghost sm" data-cend="${esc(out.id)}">신청 취소</button></div></div>`
+        : `<div class="couple-form"><select class="input" id="coupleTo" aria-label="커플 공개를 신청할 친구"><option value="">친구 고르기</option>${choices.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}</select>
+          <button type="button" class="btn sm" id="coupleAsk" ${isActive() ? '' : 'disabled'}>${ic('heart', 15)} 신청하기</button></div>`);
+  }
+  return `<h3>${ic('heart', 18, '#f0739a')} 커플 공개</h3>
+    <p class="note">둘 다 동의하면 정원의 모든 친구에게 "${andName('나')} <b>상대</b>님이 커플이에요"가 보여요. 둘 중 누구나 언제든 해제할 수 있어요.</p>${body}`;
+}
+function bindCouple(root) {
+  if (!root) return;
+  const run = async (fn, msg, icon = 'heart') => {
+    try { await fn(); if (msg) toast(msg, icon); await reloadCouples(); }
+    catch (e) { toast(esc(e.message || e), 'alert'); }
+  };
+  $('#coupleAsk', root)?.addEventListener('click', () => {
+    const id = $('#coupleTo', root).value;
+    if (!id) return toast('신청할 친구를 골라 주세요', 'alert');
+    const n = person(id).display_name;
+    if (!confirm(`${n}님에게 커플 공개를 신청할까요?\n수락하면 정원의 모든 친구에게 두 사람이 커플이라고 보여요.`)) return;
+    run(() => api.coupleRequest(id), `<b>${esc(n)}</b>님에게 커플 공개를 신청했어요`);
+  });
+  $$('[data-cacc]', root).forEach(b => b.addEventListener('click', () => run(() => api.coupleRespond(b.dataset.cacc, true), '커플 공개를 시작했어요').then(() => burst(['heart', 'heart', 'sparkle', 'petal'], innerWidth / 2, innerHeight / 2, 22, 200))));
+  $$('[data-cdec]', root).forEach(b => b.addEventListener('click', () => run(() => api.coupleRespond(b.dataset.cdec, false), '신청을 거절했어요', 'check')));
+  $$('[data-cend]', root).forEach(b => b.addEventListener('click', () => {
+    const c = S.couples.find(x => x.id === b.dataset.cend);
+    if (c?.status === 'accepted' && !confirm('커플 공개를 해제할까요? 친구들에게 더 이상 보이지 않아요.')) return;
+    run(() => api.coupleEnd(b.dataset.cend), c?.status === 'accepted' ? '커플 공개를 해제했어요' : '신청을 취소했어요', 'check');
   }));
-  $('#citySel', body).addEventListener('change', e => { S.settings.city = e.target.value; changed(); });
+}
+async function reloadCouples() {
+  S.couples = await api.couples();
+  renderSidebar();
+  if (S.tab === 'settings') renderSettings();
+  if (S.tab === 'friends') renderFriends();
+}
+
+/* ================= 대화 신고 ================= */
+const REPORT_REASONS = [['abuse', '욕설·괴롭힘'], ['sexual', '성적인 내용'], ['spam', '스팸·광고'], ['impersonation', '다른 사람 사칭'], ['privacy', '개인정보 노출'], ['other', '기타']];
+function openReport(target) {
+  const p = person(target);
+  const body = openModal(`
+    <h2>${ic('flag', 22)} 대화 신고</h2>
+    <p class="note"><b>${esc(p.display_name)}</b>님과의 대화를 신고해요. 운영자가 확인한 뒤 이용 제한 등 필요한 조치를 해요.</p>
+    <form class="form-grid" id="repForm">
+      <div class="field"><span class="label">신고 이유</span>
+        <div class="rep-reasons">${REPORT_REASONS.map(([v, n], i) => `<label class="rep-opt"><input type="radio" name="reason" value="${v}" ${i === 0 ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
+      <div class="field"><label for="repDetail">자세한 내용 (선택)</label><textarea class="textarea" id="repDetail" maxlength="500" rows="3" placeholder="어떤 일이 있었는지 알려 주세요"></textarea></div>
+      <p class="rep-note">${ic('info', 15)}<span>신고하면 두 사람의 <b>최근 대화 20개</b>가 함께 운영자에게 전달돼요. 상대방에게는 신고 사실이 알려지지 않아요.<br>지금 위험한 상황이라면 <b>112</b>, 학교폭력은 <b>117</b>에 바로 알려 주세요.</span></p>
+      <p class="err" id="repErr"></p>
+      <div class="modal-foot"><div class="sub"></div><button class="btn danger" id="repSend">${ic('flag', 16)} 신고하기</button></div>
+    </form>`);
+  $('#repForm', body).addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = $('#repSend', body); btn.disabled = true;
+    try {
+      await api.report(target, $('input[name="reason"]:checked', body).value, $('#repDetail', body).value.trim());
+      closeModal(); toast('신고를 접수했어요. 운영자가 확인할게요', 'flag');
+    } catch (ex) { $('#repErr', body).textContent = ex.message || String(ex); btn.disabled = false; }
+  });
+}
+
+/* ================= 새해 카운트다운 ================= */
+const KST = 9 * 3600000;
+function nyInfo(now = Date.now()) {
+  if (S.nyTest) { const y = new Date(now + KST).getUTCFullYear() + 1; return S.nyTest > now ? { phase: 'count', year: y, left: S.nyTest - now, at: S.nyTest } : { phase: 'hny', year: y, left: 0 }; }
+  const k = new Date(now + KST), y = k.getUTCFullYear(), m = k.getUTCMonth(), d = k.getUTCDate();
+  if (m === 11) { const t = Date.UTC(y + 1, 0, 1) - KST; return { phase: 'count', year: y + 1, left: t - now, at: t }; }
+  if (m === 0 && d <= 7) return { phase: 'hny', year: y, left: 0 };
+  return null;
+}
+function splitLeft(ms) { const s = Math.max(0, Math.ceil(ms / 1000)); return { d: Math.floor(s / 86400), h: Math.floor(s / 3600) % 24, m: Math.floor(s / 60) % 60, s: s % 60 }; }
+function clockTiles(ms) { const t = splitLeft(ms); return [[t.d, '일'], [pad2(t.h), '시간'], [pad2(t.m), '분'], [pad2(t.s), '초']].map(([v, u]) => `<span><b>${v}</b><i>${u}</i></span>`).join(''); }
+const miniText = ms => { const t = splitLeft(ms); return `D-${t.d} ${pad2(t.h)}:${pad2(t.m)}:${pad2(t.s)}`; };
+function countdownCard() {
+  const n = nyInfo();
+  if (!n || !S.settings.countdown) return '';
+  if (n.phase === 'count') return `<div class="card ny-card"><div class="ny-text"><small>${ic('party', 15)} 새해 카운트다운</small><b>${n.year}년까지</b></div>
+    <div class="ny-clock" data-cd aria-label="새해까지 남은 시간">${clockTiles(n.left)}</div>
+    <button type="button" class="btn sm" id="nyLetter">${ic('clock', 15)} 새해 0시에 도착하는 편지</button></div>`;
+  return `<div class="card ny-card hny"><div class="ny-text"><small>${ic('party', 15)} Happy New Year</small><b>${n.year}년, 새해 복 많이 받아요</b></div>
+    <button type="button" class="btn sm" id="nyLetter">${ic('mail', 15)} 새해 인사 보내기</button></div>`;
+}
+function countdownMini() {
+  const n = nyInfo();
+  if (!n || !S.settings.countdown) return '';
+  return n.phase === 'count' ? `<div class="sb-count">${ic('party', 16)}<div><small>${n.year}년까지</small><b data-cdmini>${miniText(n.left)}</b></div></div>`
+    : `<div class="sb-count hny">${ic('party', 16)}<div><small>Happy New Year</small><b>${n.year}년</b></div></div>`;
+}
+const localInput = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function nyLetter() {
+  const n = nyInfo();
+  S.write = { ...S.write, kind: 'letter', when: n?.phase === 'count' ? 'later' : 'now', at: n?.phase === 'count' ? localInput(new Date(n.at)) : '' };
+  setTab('write');
+}
+let nyPhase, nyDone = false;
+function nyTick() {
+  const n = nyInfo(), ph = n?.phase || null, ov = $('#nyOverlay');
+  if (n?.phase === 'count') {
+    $$('[data-cd]').forEach(e => { e.innerHTML = clockTiles(n.left); });
+    $$('[data-cdmini]').forEach(e => { e.textContent = miniText(n.left); });
+    const sec = Math.ceil(n.left / 1000);
+    if (S.settings.countdown && sec <= 10 && !document.hidden) { ov.hidden = false; ov.className = 'ny-overlay num'; ov.innerHTML = `<b key="${sec}">${sec}</b>`; }
+    else if (ov.classList.contains('num')) ov.hidden = true;
+  }
+  if (nyPhase === 'count' && ph === 'hny' && !nyDone) { nyDone = true; if (S.settings.countdown) celebrate(n.year); }
+  if (ph !== nyPhase) { nyPhase = ph; renderSidebar(); if (S.tab === 'garden' && !S.editing) renderGarden(); }
+}
+function celebrate(year) {
+  const ov = $('#nyOverlay');
+  ov.className = 'ny-overlay hny'; ov.hidden = false;
+  ov.innerHTML = `<div class="hny-big"><small>Happy New Year</small><b>${year}</b><span>새해 복 많이 받아요</span></div>`;
+  chime(); setTimeout(chime, 400);
+  for (let i = 0; i < 6; i++) setTimeout(() => burst(['sparkle', 'heart', 'snow', 'petal'], innerWidth * (.2 + Math.random() * .6), innerHeight * (.25 + Math.random() * .4), 18, 220), i * 450);
+  const hide = () => { ov.hidden = true; ov.removeEventListener('click', hide); };
+  ov.addEventListener('click', hide); setTimeout(hide, 7000);
+  toast(`<b>${year}년</b>이 밝았어요! 새해 복 많이 받아요`, 'party', nyLetter);
 }
 
 /* ================= 꽃 도감 ================= */
@@ -854,7 +1106,7 @@ function renderChat() {
         ${p ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>${avatar(p)}
             <div><b>${esc(p.display_name)}</b><small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
-            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button></div>
+            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button></div>
           </div>
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
@@ -880,6 +1132,7 @@ function renderChat() {
     else quickGift(p.id, b.dataset.gift, b);
   }));
   $('#snowball', el).addEventListener('click', e => poke(p.id, e.currentTarget));
+  $('#reportBtn', el).addEventListener('click', () => openReport(p.id));
   // + 버튼: 사진 / 링크
   const menu = $('#attachMenu', el);
   $('#attach', el).addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; $('#attach', el).classList.toggle('open', !menu.hidden); });
@@ -1176,10 +1429,14 @@ function renderFriends() {
     .sort((a, b) => (S.online.has(b.id) - S.online.has(a.id)) || a.display_name.localeCompare(b.display_name, 'ko'));
   el.innerHTML = `
     <div class="section-title"><h2>정원의 친구들</h2><p>${others().length}명 · 지금 ${others().filter(p => S.online.has(p.id)).length}명이 정원에 있어요</p></div>
+    ${(() => {
+      const pairs = S.couples.filter(c => c.status === 'accepted' && S.people.has(c.a) && S.people.has(c.b));
+      return pairs.length ? `<div class="card couples-card"><h3>${ic('heart', 18, '#f0739a')} 정원의 커플</h3><ul>${pairs.map(c => `<li><span class="pair">${avatar(person(c.a))}${avatar(person(c.b))}</span><span>${andName(person(c.a).display_name)} <b>${esc(person(c.b).display_name)}</b>님이 커플이에요</span></li>`).join('')}</ul></div>` : '';
+    })()}
     <input class="input search" id="fq" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}">
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}</b>${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div></div>
         <p class="bio">${esc(p.bio || '')}</p>
         <div class="friend-actions">
           <button class="mini lav" data-a="letter" data-id="${esc(p.id)}">${ic('mail', 15, GIFTS.letter.color)} 편지</button>
@@ -1255,7 +1512,7 @@ function openMe() {
       </div>
       <p class="err" id="mErr"></p>
       <div class="modal-foot">
-        <div class="sub"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 정원 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
+        <div class="sub"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
         <button class="btn">저장</button>
       </div>
     </form>`);
@@ -1284,14 +1541,9 @@ function openMe() {
       S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile }); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
-  $('#mSet', body).addEventListener('click', openSettings);
-  $('#mOut', body).addEventListener('click', async () => { await api.signOut(); location.href = location.pathname; });
-  $('#mLeave', body).addEventListener('click', async () => {
-    const ok = prompt('탈퇴하면 이 서비스의 프로필과 사진, 멀티프로필, 주고받은 편지·선물, 메시지, 정원 꾸미기와 추억앨범이 모두 삭제되고 되돌릴 수 없어요.\n계속하려면 "탈퇴"라고 입력해 주세요.');
-    if (ok !== '탈퇴') return;
-    try { await api.leave(); alert('탈퇴가 완료되었어요. 그동안 고마웠어요'); location.href = location.pathname; }
-    catch (ex) { $('#mErr', body).textContent = '탈퇴하지 못했어요: ' + ex.message; }
-  });
+  $('#mSet', body).addEventListener('click', () => { closeModal(); setTab('settings'); });
+  $('#mOut', body).addEventListener('click', signOutNow);
+  $('#mLeave', body).addEventListener('click', () => leaveNow($('#mErr', body)));
 }
 
 function openMultiEditor(mp) {
@@ -1428,6 +1680,17 @@ async function goLive() {
       joined.slice(0, 2).forEach(id => S.people.has(id) && toast(`<b>${esc(person(id).display_name)}</b>님이 정원에 들어왔어요`, 'users'));
       refreshSeen();
     },
+    couples(p) {
+      const n = p?.new || {};
+      if (p?.eventType === 'INSERT' && n.b === S.me.id && n.status === 'pending') {
+        chime(); toast(`<b>${esc(person(n.a).display_name)}</b>님이 커플 공개를 신청했어요`, 'heart', () => setTab('settings'));
+      }
+      if (p?.eventType === 'UPDATE' && n.status === 'accepted' && n.a === S.me.id) {
+        chime(); toast(`<b>${esc(person(n.b).display_name)}</b>님이 커플 공개를 수락했어요`, 'heart');
+        burst(['heart', 'heart', 'sparkle', 'petal'], innerWidth / 2, innerHeight / 2, 22, 200);
+      }
+      reloadCouples().catch(() => {});
+    },
     poke(pl) {
       chime();
       burst(['snow', 'snow', 'dot', 'sparkle'], innerWidth / 2, innerHeight / 3, 24, 220);
@@ -1439,7 +1702,7 @@ async function goLive() {
 async function refreshPeople() {
   const list = await api.profiles();
   S.people = new Map(list.map(p => [p.id, p]));
-  render();
+  render(); renderSidebar();
 }
 
 /* ================= 시작 ================= */
@@ -1460,11 +1723,19 @@ async function start() {
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
     api.multi().then(m => { S.multi = m; if (S.tab === 'friends') renderFriends(); }).catch(() => {});
+    api.couples().then(c => {
+      S.couples = c; renderSidebar(); if (S.tab === 'friends' || S.tab === 'settings') render();
+      const inc = incomingCouples();
+      if (inc.length) setTimeout(() => toast(`<b>${esc(person(inc[0].a).display_name)}</b>님이 커플 공개를 신청했어요`, 'heart', () => setTab('settings')), 1200);
+    }).catch(() => {});
+    nyPhase = nyInfo()?.phase || null;
+    setInterval(nyTick, 1000);
     refreshSky();
     setInterval(refreshSky, 15 * 60 * 1000);
     let lastPhase = phaseOf(S.settings);
     setInterval(() => { const ph = phaseOf(S.settings); if (ph !== lastPhase && S.tab === 'garden' && !S.editing) { lastPhase = ph; renderGarden(); } }, 60 * 1000);
     setTab(location.hash.slice(1) || 'garden', false);
+    renderSidebar();
     goLive().catch(e => console.warn('realtime', e));
     api.touch();
     setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); } }, 5 * 60 * 1000);
@@ -1503,6 +1774,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 async function init() {
+  applyLayout();
   snow();
   applyBgSnow();
   startSkyFx(() => ({ wx: S.wx, fireflies: S.settings.fireflies && phaseOf(S.settings) === 'night' }));
@@ -1510,6 +1782,9 @@ async function init() {
   let lastWarn = 0;
   enableCopyProtection(() => { if (Date.now() - lastWarn > 3000) { lastWarn = Date.now(); toast('이 정원의 글과 그림은 복사할 수 없어요', 'lock'); } });
   const demo = new URLSearchParams(location.search).has('demo');
+  // 미리보기에서만: ?ny=초 로 새해 카운트다운을 미리 볼 수 있다
+  const nyT = +new URLSearchParams(location.search).get('ny');
+  if (demo && nyT > 0) S.nyTest = Date.now() + nyT * 1000;
   try { api = demo ? createDemoApi() : await createSupabaseApi(); }
   catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(e.message), 'alert'); return; }
   S.me = await api.session();

@@ -6,11 +6,12 @@ export const CONFIG = {
 
   SERVICE_NAME: 'Memory Garden',
   SERVICE_NAME_KO: '겨울 편지 정원',
-  VERSION: '1.0.4',
-  POLICY_VERSION: '1.1.0', // 개인정보 처리방침 버전 (앱 버전과 별도)
+  VERSION: '1.1.0',
+  POLICY_VERSION: '1.2.0', // 개인정보 처리방침 버전 (앱 버전과 별도)
 
   // 개인정보 처리방침
-  POLICY_EFFECTIVE_DATE: '2026년 12월 7일',
+  POLICY_EFFECTIVE_DATE: '2026년 12월 14일',
+  POLICY_NOTICE_UNTIL: '2026-12-21', // 이 날짜까지 앱 안에 개정 안내를 띄운다
   OPERATOR_NAME: '[운영자 성명]',
   CONTACT_EMAIL: 'hello@studychair.kr',
   TRANSFER_COUNTRY: '대한민국 (서울, AWS ap-northeast-2)',
