@@ -799,3 +799,8 @@ html.nav-side .me-btn { margin-left: auto; }
 .banner.policy .pn-x { flex: none; border: 0; background: rgba(255,255,255,.7); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
 /* 휴대폰 메뉴가 열리면 화면 전체(푸터 포함) 위로 올라오게 */
 html.sb-open .app { z-index: 46; }
+/* 휴대폰 대화 목록: 목록만 따로 스크롤하지 않고 페이지와 함께 스크롤 (위로 올려도 막히지 않게) */
+@media (max-width: 720px) {
+  .chat-wrap:not(.in-room) { height: auto; min-height: 60vh; overflow: visible; }
+  .chat-wrap:not(.in-room) .chat-list { overflow: visible; overscroll-behavior: auto; border-right: 0; border-radius: inherit; }
+}
