@@ -8,7 +8,7 @@ export const CITIES = {
 export const WX_NAMES = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' };
 export const PHASE_NAMES = { dawn: '새벽', day: '낮', dusk: '노을', night: '밤' };
 const SET_KEY = 'mg-settings', WX_KEY = 'mg-weather';
-const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true, nav: 'side', countdown: true, sound: true, notify: false, notifyPreview: true, season: 'auto', theme: 'light' };
+const SET_DEFAULT = { fireflies: true, weather: 'auto', city: 'seoul', time: 'auto', bgSnow: true, nav: 'side', countdown: true, sound: true, notify: false, notifyPreview: true, season: 'auto', theme: 'light', perf: 'auto' };
 
 export function loadSettings() {
   try { return { ...SET_DEFAULT, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch { return { ...SET_DEFAULT }; }
@@ -57,7 +57,12 @@ export async function currentWeather(set) {
 /** 정원 위 캔버스(#gardenSky)에 비·눈·반딧불을 그린다. 정원이 다시 그려져도 계속 동작 */
 export function startSkyFx(getState) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let canvas = null, W = 0, H = 0, parts = [], kind = '';
+  let canvas = null, W = 0, H = 0, parts = [], kind = '', last = 0;
+  // 반딧불 빛: 한 번만 그려 두고 찍는다 (매 장면마다 그라디언트를 만들지 않게)
+  const glowSprite = document.createElement('canvas'); glowSprite.width = glowSprite.height = 18;
+  { const g = glowSprite.getContext('2d'), gr = g.createRadialGradient(9, 9, 0, 9, 9, 9);
+    gr.addColorStop(0, 'rgba(240,255,150,1)'); gr.addColorStop(.35, 'rgba(210,255,120,.45)'); gr.addColorStop(1, 'rgba(210,255,120,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 18, 18); }
   const make = (k, n) => Array.from({ length: n }, () => spawn(k, true));
   function spawn(k, anyY) {
     const y = anyY ? Math.random() * H : -10;
@@ -67,37 +72,46 @@ export function startSkyFx(getState) {
     if (k === 'spark') return { x: Math.random() * W, y: Math.random() * H * .7, f: Math.random() * 6, s: .02 + Math.random() * .03, r: 2 + Math.random() * 2.5 };
     return { x: Math.random() * W, y: H * (.35 + Math.random() * .6), a: Math.random() * 6, s: .2 + Math.random() * .4, f: Math.random() * 6 };
   }
-  (function tick() {
-    const c = document.getElementById('gardenSky');
+  // 정원 캔버스가 화면에 있을 때만 그린다. 없거나 숨겨져 있으면 0.5초마다 확인만 한다
+  function next(drawing) { if (reduce) return; if (drawing) requestAnimationFrame(tick); else { last = 0; setTimeout(() => requestAnimationFrame(tick), 500); } }
+  function tick(t) {
+    const el = document.getElementById('gardenSky');
     const st = getState();
+    const r = el && !document.hidden && !st.paused ? el.getBoundingClientRect() : null;
+    const c = r && r.height && r.bottom > 0 && r.top < innerHeight ? el : null; // 스크롤해서 안 보이면 쉰다
+    if (!c) return next(false);
+    const gap = st.lite ? 33 : 15;
+    if (last && t - last < gap) return next(true);
+    const dt = last ? Math.min(3, (t - last) / 16.7) : 1; last = t;
     // 날씨(비·눈)가 있으면 날씨가 먼저, 없으면 계절 입자(봄 꽃잎, 여름 반짝임, 가을 낙엽, 겨울 가는 눈)
     const seasonK = { spring: 'petal', summer: 'spark', autumn: 'leaf', winter: 'snow' }[st.season] || '';
     const sky = st.wx === 'rain' || st.wx === 'snow' ? st.wx : seasonK ? seasonK + '~' : '';
-    const want = !c ? '' : [sky, st.fireflies ? 'fly' : ''].join('+');
+    const want = [sky, st.fireflies ? 'fly' : '', st.lite ? 'lite' : ''].join('+');
     if (c && (c !== canvas || c.clientWidth !== W || want !== kind)) {
       canvas = c; W = c.width = c.clientWidth; H = c.height = c.clientHeight; kind = want;
-      let [w, f] = want.split('+');
+      let [w, f, lt] = want.split('+');
       const light = w.endsWith('~'); w = w.replace('~', '');
-      const n = !w ? 0 : light ? Math.round(W / (w === 'spark' ? 40 : w === 'snow' ? 30 : 34)) : Math.round(W / (w === 'rain' ? 6 : 9));
+      const n0 = !w ? 0 : light ? Math.round(W / (w === 'spark' ? 40 : w === 'snow' ? 30 : 34)) : Math.round(W / (w === 'rain' ? 6 : 9));
+      const n = lt ? Math.round(n0 * .5) : n0;
       parts = [...make(w, n).map(p => ({ ...p, k: w })),
-        ...(f ? make('fly', 14).map(p => ({ ...p, k: 'fly' })) : [])];
+        ...(f ? make('fly', lt ? 8 : 14).map(p => ({ ...p, k: 'fly' })) : [])];
     }
-    if (c && !document.hidden && kind) {
+    if (kind.replace(/\+/g, '').replace('lite', '')) {
       const ctx = c.getContext('2d');
       ctx.clearRect(0, 0, W, H);
       for (const p of parts) {
         if (p.k === 'rain') {
-          p.y += p.v; p.x -= p.v * .15;
+          p.y += p.v * dt; p.x -= p.v * .15 * dt;
           if (p.y > H) Object.assign(p, spawn('rain', false));
           ctx.strokeStyle = 'rgba(120,150,210,.45)'; ctx.lineWidth = 1.3;
           ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.l * .15, p.y - p.l); ctx.stroke();
         } else if (p.k === 'snow') {
-          p.y += p.v; p.w += .02; p.x += Math.sin(p.w) * .5;
+          p.y += p.v * dt; p.w += .02 * dt; p.x += Math.sin(p.w) * .5 * dt;
           if (p.y > H + 4) Object.assign(p, spawn('snow', false));
           ctx.fillStyle = 'rgba(255,255,255,.95)';
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
         } else if (p.k === 'petal' || p.k === 'leaf') {
-          p.y += p.v; p.w += .015; p.x += Math.sin(p.w) * .7 + (p.k === 'leaf' ? -.15 : .1); p.rot += p.vr + Math.sin(p.w) * .01;
+          p.y += p.v * dt; p.w += .015 * dt; p.x += (Math.sin(p.w) * .7 + (p.k === 'leaf' ? -.15 : .1)) * dt; p.rot += (p.vr + Math.sin(p.w) * .01) * dt;
           if (p.y > H + 8 || p.x < -10 || p.x > W + 10) Object.assign(p, spawn(p.k, false));
           ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.c; ctx.globalAlpha = .85;
           ctx.beginPath();
@@ -105,21 +119,20 @@ export function startSkyFx(getState) {
           else { ctx.moveTo(0, -p.r); ctx.quadraticCurveTo(p.r, 0, 0, p.r); ctx.quadraticCurveTo(-p.r, 0, 0, -p.r); }
           ctx.fill(); ctx.restore();
         } else if (p.k === 'spark') {
-          p.f += p.s; const a = Math.max(0, Math.sin(p.f));
+          p.f += p.s * dt; const a = Math.max(0, Math.sin(p.f));
           if (p.f > Math.PI * 2) Object.assign(p, spawn('spark', true));
           ctx.save(); ctx.translate(p.x, p.y); ctx.globalAlpha = a * .9; ctx.fillStyle = '#ffd66b';
           ctx.beginPath(); for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); ctx.lineTo(0, p.r * 2.2); ctx.lineTo(p.r * .35, p.r * .35); } ctx.fill(); ctx.restore();
         } else {
-          p.a += .01 + Math.random() * .02; p.f += .05;
-          p.x += Math.cos(p.a) * p.s; p.y += Math.sin(p.a * 1.3) * p.s * .7;
+          p.a += (.01 + Math.random() * .02) * dt; p.f += .05 * dt;
+          p.x += Math.cos(p.a) * p.s * dt; p.y += Math.sin(p.a * 1.3) * p.s * .7 * dt;
           if (p.x < 0) p.x = W; if (p.x > W) p.x = 0; if (p.y < H * .25) p.y = H * .25; if (p.y > H) p.y = H * .3;
           const glow = .35 + .65 * Math.abs(Math.sin(p.f));
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 9);
-          g.addColorStop(0, `rgba(240,255,150,${glow})`); g.addColorStop(.35, `rgba(210,255,120,${glow * .45})`); g.addColorStop(1, 'rgba(210,255,120,0)');
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = glow; ctx.drawImage(glowSprite, p.x - 9, p.y - 9); ctx.globalAlpha = 1;
         }
       }
-    } else if (c && !kind) c.getContext('2d').clearRect(0, 0, W, H);
-    if (!reduce) requestAnimationFrame(tick);
-  })();
+    } else c.getContext('2d').clearRect(0, 0, W, H);
+    next(true);
+  }
+  requestAnimationFrame(tick);
 }

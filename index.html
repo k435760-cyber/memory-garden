@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
-  <script>try{var t=JSON.parse(localStorage.getItem('mg-settings')||'{}').theme;if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}</script>
+  <script>try{var st=JSON.parse(localStorage.getItem('mg-settings')||'{}'),t=st.theme,n=navigator,c=n.connection;if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');if(st.perf==='save'||(st.perf!=='full'&&(matchMedia('(pointer: coarse)').matches||(n.deviceMemory||8)<=2||(n.hardwareConcurrency||8)<=2||(c&&c.saveData)||matchMedia('(prefers-reduced-motion: reduce)').matches)))document.documentElement.classList.add('lite')}catch(e){}</script>
 </head>
 <body>
   <canvas id="snow" aria-hidden="true"></canvas>

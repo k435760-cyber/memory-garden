@@ -205,6 +205,11 @@ export async function createSupabaseApi() {
     async requestFollow(id) { ok(await sb.from('mg_follow_requests').insert({ target: id })); },
     async cancelRequest(id) { ok(await sb.from('mg_follow_requests').delete().eq('requester', me.id).eq('target', id)); },
     async acceptRequest(id) { ok(await sb.rpc('mg_follow_accept', { p_requester: id })); },
+    // 짝사랑: 내가 고른 사람만 나에게 보인다. 서로 고르면 mutual
+    async crushes() { return ok(await sb.rpc('mg_crush_list')) || []; },
+    async addCrush(id) { return ok(await sb.rpc('mg_crush_add', { p_target: id })); },
+    async removeCrush(id) { ok(await sb.rpc('mg_crush_remove', { p_target: id })); },
+    async crushSeen() { ok(await sb.rpc('mg_crush_seen')); },
     async declineRequest(id) { ok(await sb.from('mg_follow_requests').delete().eq('requester', id).eq('target', me.id)); },
     // 알림함
     async notifications() {
@@ -476,6 +481,7 @@ export function createDemoApi() {
     : (p.visibility === 'followers' || people.find(x => x.id === p.author)?.is_private) ? isFollowing('me', p.author) : true));
   const full = p => ({ ...p, likes: likes.filter(l => l.post_id === p.id && !isBlocked(l.user_id)).length, comments: comments.filter(c => c.post_id === p.id && !isBlocked(c.author)).length,
     liked: likes.some(l => l.post_id === p.id && l.user_id === 'me'), saved: saves.some(x => x.post_id === p.id && x.user_id === 'me') });
+  let crushes = [], crushAdds = 0;
   const pushNotif = n => { const x = { id: 'n' + id++, post_id: null, comment_id: null, created_at: new Date().toISOString(), read_at: null, user_id: 'me', ...n }; notifs.unshift(x); h.notification?.(x); };
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -683,6 +689,17 @@ export function createDemoApi() {
       return wait(null, 150);
     },
     async cancelRequest(x) { freqs = freqs.filter(r => !(r.requester === 'me' && r.target === x)); },
+    // 데모: 서윤(u1)은 나를 몰래 좋아하고 있다
+    async crushes() { return wait(crushes.filter(c => !isBlocked(c.target)).map(c => ({ ...c, mutual: c.target === 'u1', matched_at: c.target === 'u1' ? c.created_at : null }))); },
+    async addCrush(x) {
+      if (crushes.some(c => c.target === x)) return x === 'u1';
+      if (crushes.length >= 3) throw new Error('짝사랑은 3명까지 고를 수 있어요');
+      if (crushAdds >= 5) throw new Error('이번 주에는 더 고를 수 없어요. 마음은 천천히!');
+      crushAdds++; crushes.push({ target: x, created_at: new Date().toISOString(), seen: x === 'u1' });
+      return wait(x === 'u1', 300);
+    },
+    async removeCrush(x) { crushes = crushes.filter(c => c.target !== x); notifs = notifs.filter(n => !(n.kind === 'crush' && n.actor === x)); },
+    async crushSeen() { crushes.forEach(c => { if (c.target === 'u1') c.seen = true; }); },
     async acceptRequest(x) {
       if (!freqs.some(r => r.requester === x && r.target === 'me')) throw new Error('이미 처리된 요청이에요');
       freqs = freqs.filter(r => !(r.requester === x && r.target === 'me'));

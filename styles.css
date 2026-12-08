@@ -1637,3 +1637,29 @@ html.dark .feed-bar .kebab { background: var(--surface, #262a4e); }
 .feed-title > div { min-width: 0; }
 .feed-title p { margin: 2px 0 0; }
 @media (max-width: 480px) { .feed-title .btn { padding: 0 14px; } .feed-title p { font-size: 13px; } }
+
+/* ===== 절전 모드 (html.lite): 휴대폰·저사양 기기 기본. 흐림 효과와 끝없는 애니메이션을 끈다 ===== */
+html.lite { --card: rgba(255, 255, 255, .94); }
+html.lite.dark { --card: rgba(34, 37, 70, .97); }
+html.lite *, html.lite *::before, html.lite *::after, html.lite .modal::backdrop, html.lite .ask::backdrop { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html.lite .hero-ic, html.lite .brand-flake, html.lite .celestial, html.lite .ver-badge, html.lite .ver-badge span,
+html.lite .wrapped-banner .wb-ic, html.lite .couple-heart, html.lite .envelope .new, html.lite .wx-rain .g-item::before { animation: none !important; }
+html.lite .g-item { animation: grow .6s cubic-bezier(.3,1.6,.5,1) backwards; }
+html.lite .topbar { background: rgba(255, 255, 255, .96); }
+html.lite.dark .topbar { background: rgba(30, 33, 64, .97); }
+/* 화면 밖 게시물은 그리지 않는다 (긴 피드에서 스크롤이 가볍게) */
+#feedList > .post { content-visibility: auto; contain-intrinsic-size: auto 560px; }
+html.lite .envelope { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+
+/* 짝사랑 */
+.crush-mark { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; color: #f0739a; font-size: 11px; font-weight: 700; vertical-align: middle; }
+.crush-mark.mutual { background: #ffe3ec; padding: 1px 6px 1px 4px; border-radius: 999px; }
+html.dark .crush-mark.mutual { background: #4b3050; color: #ffb3cc; }
+.crush-match { text-align: center; padding: 8px 4px 4px; }
+.cm-pair { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0 14px; }
+.cm-pair .avatar { width: 72px; height: 72px; font-size: 28px; }
+.cm-heart { display: grid; place-items: center; animation: twinkle 1.6s ease-in-out 3; }
+.crush-match h2 { margin: 0 0 6px; font-family: var(--hand); color: #e0628c; }
+.crush-match p { margin: 0 0 16px; color: var(--ink-soft); line-height: 1.6; }
+.cm-btns { display: flex; gap: 8px; justify-content: center; }
+.crush-wrap h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
