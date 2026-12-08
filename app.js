@@ -74,6 +74,7 @@ const S = {
   chat: { partner: null, group: null, msgs: [], members: [], room: null, typers: new Map(), sentTyping: 0, reply: null, tags: new Map() },
   couples: [], blocked: new Set(), groups: [], timers: new Map(),
   social: { follows: [], close: new Set() }, friendMode: 'all', gb: [], inviteCode: null, invited: 0,
+  feed: { mode: null, list: [], more: true, loading: false, loaded: false, seq: 0 }, postMap: new Map(), notifs: [], reqs: [], counts: new Map(),
   live: null, started: false,
 };
 const person = id => S.people.get(id) || { id, display_name: '알 수 없음', avatar_url: null };
@@ -334,6 +335,7 @@ function goTo(go) {
   else if (go.t === 'letter') openLetter(go.id);
   else if (go.t === 'tab') setTab(go.tab);
   else if (go.t === 'guestbook') openGuestbook(S.me.id);
+  else if (go.t === 'notifs') openNotifs();
 }
 async function notify(title, body, go, tag) {
   if (!S.settings.notify || !notifySupported() || Notification.permission !== 'granted') return;
@@ -707,12 +709,13 @@ function onboarding() {
 }
 
 /* ================= 탭 ================= */
-const NAV = [['garden', '정원', 'flower'], ['mailbox', '편지함', 'mail'], ['write', '보내기', 'pen'], ['chat', '메시지', 'chat'],
+const NAV = [['garden', '정원', 'flower'], ['feed', '피드', 'grid'], ['mailbox', '편지함', 'mail'], ['write', '보내기', 'pen'], ['chat', '메시지', 'chat'],
   ['friends', '친구들', 'users'], ['album', '앨범', 'album'], ['book', '도감', 'book'], ['settings', '설정', 'settings']];
 function setTab(tab, push = true) {
   if (!NAV.some(n => n[0] === tab)) tab = 'garden';
   if (tab !== 'garden') S.editing = null;
   if (tab !== 'chat') document.documentElement.classList.remove('chat-full');
+  if (tab !== 'feed') $$('#tab-feed video').forEach(v => v.pause());
   S.tab = tab;
   $$('.tabs button, .sb-nav button, #gearBtn').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.panel').forEach(p => p.classList.toggle('on', p.dataset.panel === tab));
@@ -773,14 +776,15 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 matchMedia('(min-width: 901px)').addEventListener('change', closeDrawer);
 
 function render(which = S.tab) {
-  ({ garden: renderGarden, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends, album: renderAlbum, book: renderBook, settings: renderSettings })[which]?.();
+  ({ garden: renderGarden, feed: renderFeed, mailbox: renderMailbox, write: renderWrite, chat: renderChat, friends: renderFriends, album: renderAlbum, book: renderBook, settings: renderSettings })[which]?.();
   renderBadges();
 }
 function renderBadges() {
   const unreadMail = S.letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
   const unreadChat = chatUnread();
   const couple = incomingCouples().length;
-  for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat], ['settings', couple], ['any', unreadMail + unreadChat + couple]]) {
+  const nf = S.started ? unreadNotifs() + incomingReqs().length : 0;
+  for (const [k, n] of [['mailbox', unreadMail], ['chat', unreadChat], ['settings', couple], ['notif', nf], ['any', unreadMail + unreadChat + couple]]) {
     $$(`[data-badge="${k}"]`).forEach(d => { d.hidden = !n; d.textContent = n > 99 ? '99+' : n; });
   }
   const total = unreadMail + unreadChat;
@@ -1151,15 +1155,15 @@ async function reloadCouples() {
 
 /* ================= 대화 신고 ================= */
 const REPORT_REASONS = [['abuse', '욕설·괴롭힘'], ['sexual', '성적인 내용'], ['spam', '스팸·광고'], ['impersonation', '다른 사람 사칭'], ['privacy', '개인정보 노출'], ['other', '기타']];
-function openReport(target) {
+function openReport(target, about = '') {
   const p = person(target);
   const body = openModal(`
-    <h2>${ic('flag', 22)} 대화 신고</h2>
-    <p class="note"><b>${esc(p.display_name)}</b>님과의 대화를 신고해요. 운영자가 확인한 뒤 이용 제한 등 필요한 조치를 해요.</p>
+    <h2>${ic('flag', 22)} ${about ? '게시물 신고' : '대화 신고'}</h2>
+    <p class="note"><b>${esc(p.display_name)}</b>님${about ? '의 게시물' : '과의 대화'}을 신고해요. 운영자가 확인한 뒤 이용 제한 등 필요한 조치를 해요.</p>
     <form class="form-grid" id="repForm">
       <div class="field"><span class="label">신고 이유</span>
         <div class="rep-reasons">${REPORT_REASONS.map(([v, n], i) => `<label class="rep-opt"><input type="radio" name="reason" value="${v}" ${i === 0 ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
-      <div class="field"><label for="repDetail">자세한 내용 (선택)</label><textarea class="textarea" id="repDetail" maxlength="500" rows="3" placeholder="어떤 일이 있었는지 알려 주세요"></textarea></div>
+      <div class="field"><label for="repDetail">자세한 내용 (선택)</label><textarea class="textarea" id="repDetail" maxlength="500" rows="3" placeholder="어떤 일이 있었는지 알려 주세요">${about ? esc(about + '\n') : ''}</textarea></div>
       <p class="rep-note">${ic('info', 15)}<span>신고하면 두 사람의 <b>최근 대화 20개</b>가 함께 운영자에게 전달돼요. 상대방에게는 신고 사실이 알려지지 않아요.<br>지금 위험한 상황이라면 <b>112</b>, 학교폭력은 <b>117</b>에 바로 알려 주세요.</span></p>
       <label class="rep-block"><input type="checkbox" id="repBlock" ${isBlocked(target) ? 'checked disabled' : ''}><span>${ic('ban', 15)} 이 친구 차단하기 <small>서로 메시지·편지를 보낼 수 없게 돼요</small></span></label>
       <p class="err" id="repErr"></p>
@@ -2571,16 +2575,17 @@ function renderFriends() {
       <input class="input search" id="fq" type="search" placeholder="이름으로 찾기" value="${esc(S.friendQuery)}" aria-label="이름으로 찾기">
       <button type="button" class="kebab" id="friendsMore" title="친구 초대 · 내 방명록 · 팔로워" aria-label="친구 메뉴">${ic('more', 20)}</button>
     </div>
+    ${mode === 'all' && !q ? `<div id="recWrapF">${recStripHTML()}</div>` : ''}
     <div class="seg friend-modes">${FRIEND_MODES.map(([k, n]) => `<button type="button" data-fmode="${k}" class="${mode === k ? 'on' : ''}" aria-pressed="${mode === k}">${n}<small>${all.filter(FRIEND_FILTER[k]).length}</small></button>`).join('')}</div>
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend ${isClose(p.id) ? 'is-close' : ''}">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${opTag(p.id)}${moodChip(p.id)}${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}${lockMark(p.id)}</b>${opTag(p.id)}${moodChip(p.id)}${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
           <button type="button" class="kebab" data-a="more" data-id="${esc(p.id)}" title="더 보기" aria-label="${esc(p.display_name)}님 메뉴">${ic('more', 20)}</button></div>
         <p class="bio">${esc(p.bio || '')}</p>
         ${tasteLine(p)}
         <div class="f-meta"><span>팔로워 <b>${followersOf(p.id).length}</b> · 팔로잉 <b>${followingOf(p.id).length}</b></span>${followTag(p.id)}</div>
         <div class="friend-acts">
-          <button type="button" class="btn sm ${iFollow(p.id) ? 'ghost' : ''}" data-a="follow" data-id="${esc(p.id)}">${iFollow(p.id) ? `${ic('userCheck', 15)} 팔로잉` : `${ic('userPlus', 15)} ${followsMe(p.id) ? '맞팔로우' : '팔로우'}`}</button>
+          <button type="button" class="btn sm ${iFollow(p.id) || iRequested(p.id) ? 'ghost' : ''}" data-a="follow" data-id="${esc(p.id)}">${ic(iFollow(p.id) ? 'userCheck' : iRequested(p.id) ? 'clock' : 'userPlus', 15)} ${followLabel(p.id)}</button>
           <button type="button" class="mini lav" data-a="letter" data-id="${esc(p.id)}" title="편지 쓰기" aria-label="${esc(p.display_name)}님에게 편지 쓰기">${ic('mail', 17, GIFTS.letter.color)}</button>
           <button type="button" class="mini butter" data-a="chat" data-id="${esc(p.id)}" title="대화하기" aria-label="${esc(p.display_name)}님과 대화하기">${ic('chat', 17)}</button>
         </div>
@@ -2591,6 +2596,7 @@ function renderFriends() {
   $$('[data-fmode]', el).forEach(b => b.addEventListener('click', () => { S.friendMode = b.dataset.fmode; renderFriends(); }));
   $$('[data-inv]', el).forEach(b => b.addEventListener('click', () => shareInvite(b.dataset.inv)));
   $('#friendsMore', el).addEventListener('click', friendsMenu);
+  bindRecs($('#recWrapF', el));
   $$('[data-a]', el).forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.id, a = b.dataset.a;
     if (a === 'letter') { S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); }
@@ -2615,6 +2621,12 @@ async function reloadSocial() {
     const s = await api.social();
     S.social = { follows: s.follows, close: new Set(s.close) };
     refreshFriends();
+    // 처음 불러온 뒤: 팔로우한 친구가 있으면 피드를 '팔로잉'으로, 추천 친구도 다시 계산
+    const f = S.feed;
+    if (f.auto && !S.socialLoaded) { const want = followingOf(S.me.id).length ? 'following' : 'all'; if (want !== f.mode) { f.mode = want; refreshFeed(); } }
+    S.socialLoaded = true;
+    if (S.tab === 'feed' && $('#recWrap') && f.mode !== 'shorts') { $('#recWrap').innerHTML = recStripHTML(); bindRecs($('#recWrap')); }
+    syncFollowBtns();
   } catch { /* 다음 기회에 */ }
 }
 async function toggleClose(id) {
@@ -2630,17 +2642,31 @@ async function toggleFollow(id) {
   if (!isActive()) return toast(notActiveMsg('팔로우할'), 'moon');
   try {
     if (iFollow(id)) {
-      if (!(await ask({ title: `${n}님 팔로우를 취소할까요?`, icon: 'userCheck', ok: '팔로우 취소', cancel: '그대로 두기' }))) return;
+      if (!(await ask({ title: `${n}님 팔로우를 취소할까요?`, text: isPrivate(id) ? '비공개 계정이라 다시 팔로우하려면 요청을 보내야 해요.' : '', icon: 'userCheck', ok: '팔로우 취소', cancel: '그대로 두기' }))) return;
       await api.unfollow(id);
       S.social.follows = S.social.follows.filter(f => !(f.follower === S.me.id && f.followee === id));
+    } else if (iRequested(id)) {
+      if (!(await ask({ title: '팔로우 요청을 취소할까요?', icon: 'clock', ok: '요청 취소', cancel: '그대로 두기' }))) return;
+      await api.cancelRequest(id);
+      S.reqs = S.reqs.filter(r => !(r.requester === S.me.id && r.target === id));
+    } else if (isPrivate(id)) {
+      await api.requestFollow(id);
+      S.reqs.push({ requester: S.me.id, target: id, created_at: new Date().toISOString() });
+      toast(`<b>${esc(n)}</b>님에게 팔로우를 요청했어요<br><small>수락하면 게시물을 볼 수 있어요</small>`, 'lock');
     } else {
       await api.follow(id);
       S.social.follows.push({ follower: S.me.id, followee: id, created_at: new Date().toISOString() });
-      toast(`<b>${esc(n)}</b>님을 팔로우했어요`, 'userPlus');
+      toast(`<b>${esc(n)}</b>님을 ${followsMe(id) ? '맞팔로우' : '팔로우'}했어요`, 'userPlus');
     }
-    refreshFriends();
+    refreshFriends(); syncFollowBtns();
     if (modal.open && $('#flList')) drawFollowList();
-  } catch (ex) { toast(esc(sendErr(ex)), 'alert'); }
+    if (S.tab === 'feed' && $('#recWrap') && S.feed.mode !== 'shorts') { $('#recWrap').innerHTML = recStripHTML(); bindRecs($('#recWrap')); }
+    if (S.feed.mode === 'following') S.feed.loaded = false;
+  } catch (ex) {
+    // 상대가 방금 비공개로 바꿨을 수 있다
+    if (/row-level security|violates/i.test(ex?.message || '') && !iFollow(id)) { refreshPeople().catch(() => {}); reloadReqs(); }
+    toast(esc(sendErr(ex)), 'alert');
+  }
 }
 const menuIc = (icon, color, cls = '') => `<span class="pm-ic ${cls}">${ic(icon, 18, color)}</span>`;
 // 친구 카드 ⋮: 선물·방명록·친한 친구·팔로워·신고·차단을 한곳에
@@ -2693,11 +2719,748 @@ async function friendsMenu() {
   else if (v === 'followers' || v === 'following') openFollowList(S.me.id, v);
   else if (v === 'blocked') { setTab('settings'); requestAnimationFrame(() => $('#blockCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }
 }
+/* ================= 게시물 · 숏폼 · 추천 친구 · 알림 ================= */
+// 공개 범위: 글마다 고른다. 비공개 계정이면 '전체 회원'도 승인한 팔로워에게만 보인다 (서버가 같은 규칙으로 거른다)
+const VIS = { all: ['전체 회원', 'globe', '정원 가입자 누구나 볼 수 있어요'], followers: ['팔로워만', 'users', '나를 팔로우하는 친구만 볼 수 있어요'], close: ['친한 친구만', 'star', '내가 친한 친구로 표시한 친구만 볼 수 있어요'] };
+const POST_PHOTOS = 10, SHORT_SEC = 60, SHORT_MB = 50, FEED_PAGE = 12;
+const SHORT_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+const TAG_RE = /#([0-9A-Za-z가-힣_]{1,30})/g;
+const FEED_MODES = [['following', '팔로잉', 'userCheck'], ['all', '전체', 'globe'], ['shorts', '숏폼', 'shorts']];
+const isPrivate = id => id !== S.me.id && !!person(id).is_private;
+const iRequested = id => S.reqs.some(r => r.requester === S.me.id && r.target === id);
+const incomingReqs = () => S.reqs.filter(r => r.target === S.me.id && !isBlocked(r.requester) && S.people.has(r.requester));
+const canSeePosts = id => id === S.me.id || !isPrivate(id) || iFollow(id);
+const followLabel = id => iFollow(id) ? '팔로잉' : iRequested(id) ? '요청됨' : followsMe(id) ? '맞팔로우' : '팔로우';
+const followBtn = (id, cls = 'sm') => `<button type="button" class="btn ${cls} ${iFollow(id) || iRequested(id) ? 'ghost' : ''}" data-fstate="${esc(id)}">${esc(followLabel(id))}</button>`;
+const lockMark = id => person(id).is_private ? `<span class="lock-mark" title="비공개 계정" aria-label="비공개 계정">${ic('lock', 11)}</span>` : '';
+const fmtDur = s => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
+const postLink = id => location.origin + location.pathname + '?post=' + encodeURIComponent(id);
+const fmtBirthday = b => { const m = /^(\d\d)-(\d\d)$/.exec(b || ''); return m ? `${+m[1]}월 ${+m[2]}일` : ''; };
+const isBirthday = b => { const d = new Date(); return b === `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+const safeLink = u => { const x = cleanUrl(String(u || '')); return x && /^https?:\/\//.test(x) ? x : null; };
+
+// 본문: 링크와 #해시태그
+function richText(text) {
+  const s = String(text || ''), tagify = t => esc(t).replace(TAG_RE, (m, g) => `<button type="button" class="hashtag" data-tag="${g}">#${g}</button>`);
+  let out = '', last = 0;
+  for (const m of s.matchAll(URL_RE)) {
+    const href = cleanUrl(m[0]); if (!href) continue;
+    const shown = m[0].replace(/[.,!?;:)\]}'"」』>]+$/, '');
+    out += tagify(s.slice(last, m.index)) + `<a class="msg-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(shown)}</a>`;
+    last = m.index + shown.length;
+  }
+  return out + tagify(s.slice(last));
+}
+
+// 사진·영상 주소: 글을 볼 수 있는 사람만 받는 한 시간짜리 서명 주소 (50분 동안 다시 씀)
+const urlCache = new Map();
+async function mediaUrls(paths) {
+  const now = Date.now(), need = [...new Set(paths.filter(p => p && !(urlCache.get(p)?.[1] > now)))];
+  for (let i = 0; i < need.length; i += 100) {
+    try { const m = await api.postUrls(need.slice(i, i + 100)); for (const [k, v] of Object.entries(m)) urlCache.set(k, [v, now + 50 * 60000]); } catch { /* 다음에 */ }
+  }
+  return Object.fromEntries(paths.map(p => [p, urlCache.get(p)?.[0]]));
+}
+const vidObs = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  const v = e.target; v.dataset.vis = e.isIntersecting && e.intersectionRatio >= .6 ? '1' : '';
+  if (v.dataset.vis && v.src && !v.dataset.user && !S.settings.reduceMotion) v.play().catch(() => {}); else if (!v.dataset.vis) v.pause();
+}), { threshold: [0, .6] }) : null;
+async function fillMedia(root) {
+  const imgs = $$('[data-src]', root).filter(e => !e.dataset.done), posters = $$('video[data-poster]', root).filter(e => !e.dataset.pdone);
+  if (!imgs.length && !posters.length) return;
+  imgs.forEach(e => { e.dataset.done = '1'; }); posters.forEach(e => { e.dataset.pdone = '1'; });
+  const map = await mediaUrls([...imgs.map(e => e.dataset.src), ...posters.map(e => e.dataset.poster)]);
+  posters.forEach(v => { if (map[v.dataset.poster]) v.poster = map[v.dataset.poster]; });
+  imgs.forEach(e => {
+    const u = map[e.dataset.src];
+    if (!u) return e.closest('.pm, .pg-tile, .s-tile')?.classList.add('no-src');
+    e.src = u;
+    if (e.tagName === 'VIDEO' && e.dataset.vis && !S.settings.reduceMotion) e.play().catch(() => {});
+  });
+}
+function setupPosts(root) {
+  fillMedia(root);
+  $$('.pm-track', root).forEach(tr => {
+    if (tr.dataset.ok) return; tr.dataset.ok = '1';
+    const box = tr.closest('.pm'), n = tr.children.length;
+    tr.addEventListener('scroll', () => {
+      const i = Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth));
+      const c = $('.pm-count', box); if (c) c.textContent = `${i + 1}/${n}`;
+      $$('.pm-dots i', box).forEach((d, k) => d.classList.toggle('on', k === i));
+      box.classList.toggle('at-start', i === 0); box.classList.toggle('at-end', i === n - 1);
+    }, { passive: true });
+    box.classList.add('at-start');
+  });
+  $$('video.pm-video', root).forEach(v => {
+    if (v.dataset.obs) return; v.dataset.obs = '1';
+    vidObs?.observe(v);
+    const box = v.closest('.pm');
+    v.addEventListener('play', () => box.classList.add('playing'));
+    v.addEventListener('pause', () => box.classList.remove('playing'));
+    v.addEventListener('volumechange', () => { const b = $('[data-pa="sound"]', box); if (b) b.innerHTML = ic(v.muted ? 'mute' : 'volume', 16, '#fff'); });
+  });
+}
+
+function postMediaHTML(p) {
+  if (p.kind === 'short') return `<div class="pm short"><video class="pm-video" data-src="${esc(p.media[0])}" ${p.poster ? `data-poster="${esc(p.poster)}"` : ''} playsinline loop muted preload="metadata"></video>
+    <button type="button" class="pm-play" data-pa="play" aria-label="재생 · 멈춤">${ic('play', 30, '#fff')}</button>
+    <button type="button" class="pm-sound" data-pa="sound" aria-label="소리 켜기 · 끄기">${ic('mute', 16, '#fff')}</button>
+    <button type="button" class="pm-full" data-pa="full" aria-label="숏폼 크게 보기">${ic('shorts', 16, '#fff')} 숏폼</button>
+    ${p.duration ? `<span class="pm-dur">${fmtDur(p.duration)}</span>` : ''}</div>`;
+  if (!p.media.length) return '';
+  const n = p.media.length;
+  return `<div class="pm photos"><div class="pm-track">${p.media.map((m, i) => `<div class="pm-slide"><img data-src="${esc(m)}" alt="${n > 1 ? `${i + 1}번째 사진` : '사진'}" draggable="false"></div>`).join('')}</div>
+    ${n > 1 ? `<span class="pm-count">1/${n}</span><div class="pm-dots">${p.media.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
+      <button type="button" class="pm-nav prev" data-pa="prev" aria-label="이전 사진">${ic('chevron', 18)}</button><button type="button" class="pm-nav next" data-pa="next" aria-label="다음 사진">${ic('chevron', 18)}</button>` : ''}</div>`;
+}
+function postHTML(p) {
+  const a = person(p.author), v = VIS[p.visibility] || VIS.all, long = p.body.length > 150 || p.body.split('\n').length > 4;
+  return `<article class="card post ${p.media.length ? '' : 'text-only'}" data-post="${esc(p.id)}">
+    <header class="post-head"><button type="button" class="ph-who" data-pa="author">${avatar(a)}<span><b>${esc(a.display_name)}${p.author === S.me.id ? '' : starMark(p.author)}${lockMark(p.author)}</b>
+      <small>${ago(p.created_at)}${p.edited_at ? ' · 수정됨' : ''} · <span class="vis vis-${p.visibility}" title="${v[2]}">${ic(v[1], 11)} ${v[0]}</span></small></span></button>
+      <button type="button" class="kebab" data-pa="more" aria-label="게시물 메뉴">${ic('more', 20)}</button></header>
+    ${postMediaHTML(p)}
+    <div class="post-acts">
+      <button type="button" class="pa like ${p.liked ? 'on' : ''}" data-pa="like" aria-pressed="${p.liked}" aria-label="좋아요">${ic('heart', 23)}</button>
+      <button type="button" class="pa" data-pa="comments" aria-label="댓글">${ic('chat', 23)}</button>
+      <button type="button" class="pa" data-pa="share" aria-label="링크 공유">${ic('send', 22)}</button>
+      <button type="button" class="pa save ${p.saved ? 'on' : ''}" data-pa="save" aria-pressed="${p.saved}" aria-label="저장">${ic('bookmark', 23)}</button></div>
+    <button type="button" class="post-likes" data-pa="likers" ${p.likes ? '' : 'hidden'}>좋아요 <b>${(p.likes || 0).toLocaleString('ko-KR')}</b>개</button>
+    ${p.body ? `<div class="post-body ${long ? 'clamp' : ''}">${p.media.length ? `<b class="pb-name">${esc(a.display_name)}</b> ` : ''}${richText(p.body)}</div>${long ? '<button type="button" class="link-btn more-btn" data-pa="expand">더 보기</button>' : ''}` : ''}
+    <button type="button" class="post-cmts" data-pa="comments" ${p.comments ? '' : 'hidden'}>댓글 <span>${p.comments || 0}</span>개 모두 보기</button>
+  </article>`;
+}
+// 같은 글이 여러 곳(피드·모달)에 있어도 좋아요·저장·댓글 수를 맞춘다
+function syncPost(p) {
+  S.postMap.set(p.id, p);
+  $$(`[data-post="${CSS.escape(p.id)}"]`).forEach(el => {
+    const lk = $('[data-pa="like"]', el), sv = $('[data-pa="save"]', el);
+    if (lk) { lk.classList.toggle('on', !!p.liked); lk.setAttribute('aria-pressed', !!p.liked); }
+    if (sv) { sv.classList.toggle('on', !!p.saved); sv.setAttribute('aria-pressed', !!p.saved); }
+    const l = $('.post-likes', el); if (l) { l.hidden = !p.likes; $('b', l).textContent = (p.likes || 0).toLocaleString('ko-KR'); }
+    const c = $('.post-cmts', el); if (c) { c.hidden = !p.comments; $('span', c).textContent = p.comments || 0; }
+    const sl = $('.sv-like', el); if (sl) { sl.classList.toggle('on', !!p.liked); $('small', sl).textContent = p.likes || '좋아요'; }
+    const sc = $('.sv-cmt small', el); if (sc) sc.textContent = p.comments || '댓글';
+    const ss = $('.sv-save', el); if (ss) ss.classList.toggle('on', !!p.saved);
+  });
+}
+function forgetPost(id) {
+  S.postMap.delete(id);
+  S.feed.list = S.feed.list.filter(p => p.id !== id);
+  $$(`[data-post="${CSS.escape(id)}"], [data-open="${CSS.escape(id)}"]`).forEach(e => e.remove());
+}
+// 글 위 버튼들을 한곳에서 처리 (피드 · 글 보기 · 프로필)
+function bindPosts(root) {
+  root.addEventListener('click', e => {
+    const tag = e.target.closest('[data-tag]');
+    if (tag && root.contains(tag)) { e.preventDefault(); return openTag(tag.dataset.tag); }
+    const b = e.target.closest('[data-pa]'), art = e.target.closest('[data-post]');
+    if (!b || !art || !root.contains(b)) return;
+    const p = S.postMap.get(art.dataset.post); if (!p) return;
+    const a = b.dataset.pa, v = $('video', art);
+    if (a === 'like') toggleLike(p, b);
+    else if (a === 'save') toggleSave(p);
+    else if (a === 'comments') openPost(p.id, { focus: true });
+    else if (a === 'likers') openLikers(p);
+    else if (a === 'author') openProfileCard(p.author);
+    else if (a === 'more') postMenu(p);
+    else if (a === 'share') sharePost(p);
+    else if (a === 'expand') { $('.post-body', art)?.classList.remove('clamp'); b.remove(); }
+    else if (a === 'prev' || a === 'next') { const tr = $('.pm-track', art); tr.scrollBy({ left: (a === 'next' ? 1 : -1) * tr.clientWidth, behavior: 'smooth' }); }
+    else if (a === 'play' && v) { v.dataset.user = v.paused ? '' : '1'; if (v.paused) v.play().catch(() => {}); else v.pause(); }
+    else if (a === 'sound' && v) { v.muted = !v.muted; if (v.paused) v.play().catch(() => {}); }
+    else if (a === 'full') { v?.pause(); openShorts([p], 0); }
+  });
+  // 사진을 두 번 누르면 좋아요
+  root.addEventListener('dblclick', e => {
+    const m = e.target.closest('.pm.photos, .pm.short'), art = e.target.closest('[data-post]');
+    if (!m || !art || e.target.closest('button')) return;
+    const p = S.postMap.get(art.dataset.post);
+    if (p && !p.liked) toggleLike(p, $('[data-pa="like"]', art));
+    burst(['heart', 'heart', 'sparkle'], e.clientX, e.clientY, 10, 90);
+  });
+}
+async function toggleLike(p, el) {
+  if (!isActive()) return toast(notActiveMsg('좋아요를 누를'), 'moon');
+  const on = !p.liked; p.liked = on; p.likes = Math.max(0, (p.likes || 0) + (on ? 1 : -1)); syncPost(p);
+  if (on && el) { const r = el.getBoundingClientRect(); burst(['heart'], r.left + r.width / 2, r.top + r.height / 2, 6, 50); }
+  try { await api.like(p.id, on); }
+  catch (ex) { p.liked = !on; p.likes = Math.max(0, p.likes + (on ? -1 : 1)); syncPost(p); toast(esc(sendErr(ex)), 'alert'); }
+}
+async function toggleSave(p) {
+  const on = !p.saved; p.saved = on; syncPost(p);
+  try { await api.save(p.id, on); toast(on ? '저장했어요. 내 프로필의 <b>저장됨</b>에서 볼 수 있어요 (나만 보여요)' : '저장을 취소했어요', 'bookmark'); }
+  catch (ex) { p.saved = !on; syncPost(p); toast(esc(sendErr(ex)), 'alert'); }
+}
+async function sharePost(p) {
+  const url = postLink(p.id);
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ title: 'Memory Garden', url }); return; } catch { /* 취소 */ } }
+  copyText(url, '게시물 링크를 복사했어요. 정원 친구 중 볼 수 있는 사람만 열 수 있어요');
+}
+async function postMenu(p) {
+  const mine = p.author === S.me.id, n = person(p.author).display_name;
+  const v = await pick({ title: mine ? '내 게시물' : `${n}님의 게시물`, icon: p.kind === 'short' ? 'shorts' : 'image', options: [
+    ...(mine ? [{ v: 'edit', label: '글 고치기', sub: '사진·영상은 바꿀 수 없어요', html: menuIc('pen') },
+      { v: 'vis', label: '공개 범위 바꾸기', sub: `지금: ${VIS[p.visibility][0]}`, html: menuIc(VIS[p.visibility][1]) }]
+      : [{ v: 'profile', label: `${n}님 프로필`, html: menuIc('user') }]),
+    { v: 'link', label: '링크 복사', html: menuIc('link') },
+    { v: 'save', label: p.saved ? '저장 취소' : '저장하기', sub: '나만 볼 수 있어요', html: menuIc('bookmark') },
+    ...(mine ? [{ v: 'del', label: '삭제', sub: '사진·영상·댓글·좋아요가 모두 지워져요', html: menuIc('trash', null, 'danger') }]
+      : [{ v: 'report', label: '신고하기', html: menuIc('flag') }, ...(S.admin ? [{ v: 'adel', label: '관리자 권한으로 삭제', sub: '조치 기록에 남아요', html: menuIc('trash', null, 'danger') }] : [])]),
+  ] });
+  if (v === 'edit') editPost(p);
+  else if (v === 'vis') { const x = await pickVis(p.visibility); if (x && x !== p.visibility) { try { await api.editPost(p.id, { visibility: x }); p.visibility = x; rerenderPost(p); toast(`공개 범위를 <b>${VIS[x][0]}</b>(으)로 바꿨어요`, VIS[x][1]); } catch (ex) { toast(esc(ex.message || ex), 'alert'); } } }
+  else if (v === 'profile') openProfileCard(p.author);
+  else if (v === 'link') copyText(postLink(p.id), '게시물 링크를 복사했어요');
+  else if (v === 'save') toggleSave(p);
+  else if (v === 'report') openReport(p.author, `게시물 신고 (${p.id})`);
+  else if (v === 'del' || v === 'adel') {
+    if (!(await ask({ title: '게시물을 삭제할까요?', text: v === 'adel' ? `${n}님의 게시물을 관리자 권한으로 지워요. 조치 기록에 남아요.` : '삭제하면 되돌릴 수 없어요.', icon: 'trash', ok: '삭제', danger: true }))) return;
+    try { await api.deletePost(p.id); forgetPost(p.id); if (modal.open && $('#postView')) closeModal(); toast('게시물을 삭제했어요', 'trash'); }
+    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }
+}
+function rerenderPost(p) {
+  S.postMap.set(p.id, p);
+  $$(`article[data-post="${CSS.escape(p.id)}"]`).forEach(el => {
+    const wrap = document.createElement('div'); wrap.innerHTML = postHTML(p);
+    const n = wrap.firstElementChild; el.replaceWith(n); setupPosts(n.parentElement || n);
+  });
+}
+function pickVis(value) {
+  return pick({ title: '누가 볼 수 있나요?', icon: 'lock', value, options: Object.entries(VIS).map(([k, [n, icn, sub]]) => ({ v: k, label: n, sub: k === 'all' && S.profile.is_private ? '비공개 계정이라 승인한 팔로워에게만 보여요' : sub, html: menuIc(icn) })) });
+}
+function editPost(p) {
+  let vis = p.visibility;
+  const body = openModal(`<h2>${ic('pen', 22)} 글 고치기</h2>
+    <form id="epForm" class="form-grid">
+      <div class="field"><textarea class="textarea" id="epBody" maxlength="2200" rows="6">${esc(p.body)}</textarea><small class="cnt" id="epCnt">${p.body.length} / 2200</small></div>
+      <div class="field"><span class="label">${ic('lock', 15)} 공개 범위</span><div class="vis-pick" id="epVis"></div></div>
+      <p class="err" id="epErr"></p>
+      <div class="modal-foot"><div class="sub"></div><button type="button" class="btn ghost" id="epNo">취소</button><button class="btn">${ic('check', 16)} 저장</button></div>
+    </form>`);
+  const drawVis = () => { $('#epVis', body).innerHTML = visPickHTML(vis); $$('[data-vis]', body).forEach(b => b.addEventListener('click', () => { vis = b.dataset.vis; drawVis(); })); };
+  drawVis();
+  $('#epBody', body).addEventListener('input', e => { $('#epCnt', body).textContent = `${e.target.value.length} / 2200`; });
+  $('#epNo', body).addEventListener('click', closeModal);
+  $('#epForm', body).addEventListener('submit', async e => {
+    e.preventDefault();
+    const text = $('#epBody', body).value.trim();
+    if (!text && !p.media.length) return ($('#epErr', body).textContent = '글을 적어 주세요');
+    try {
+      await api.editPost(p.id, { body: text, visibility: vis });
+      if (text !== p.body) p.edited_at = new Date().toISOString();
+      Object.assign(p, { body: text, visibility: vis, tags: [...new Set([...text.matchAll(TAG_RE)].map(m => m[1].toLowerCase()))] });
+      closeModal(); rerenderPost(p); toast('고쳤어요', 'check');
+    } catch (ex) { $('#epErr', body).textContent = ex.message || ex; }
+  });
+}
+const visPickHTML = vis => Object.entries(VIS).map(([k, [n, icn, sub]]) => `<button type="button" class="vp ${vis === k ? 'on' : ''}" data-vis="${k}" role="radio" aria-checked="${vis === k}">
+  <span class="vp-ic">${ic(icn, 17)}</span><span><b>${n}</b><small>${k === 'all' && S.profile.is_private ? '비공개 계정이라 승인한 팔로워에게만 보여요' : sub}</small></span></button>`).join('');
+
+/* ---------- 피드 탭 ---------- */
+function renderFeed() {
+  const el = $('#tab-feed'), f = S.feed;
+  if (!f.mode) { f.mode = followingOf(S.me.id).length ? 'following' : 'all'; f.auto = true; }
+  el.innerHTML = `
+    <div class="section-title feed-title"><div><h2>피드</h2><p>${f.tag ? `#${esc(f.tag)} 게시물` : '친구들의 사진과 숏폼을 구경해요'}</p></div>
+      <button type="button" class="btn" id="fNew">${ic('plus', 16)} 새 게시물</button></div>
+    <div class="feed-bar">
+      <div class="seg feed-modes">${FEED_MODES.map(([k, n, icn]) => `<button type="button" data-feed="${k}" class="${f.mode === k ? 'on' : ''}" aria-pressed="${f.mode === k}">${ic(icn, 15)} ${n}</button>`).join('')}</div>
+      <button type="button" class="kebab" id="fSearch" title="해시태그 찾기" aria-label="해시태그 찾기">${ic('search', 19)}</button>
+    </div>
+    <div id="recWrap">${f.mode === 'shorts' ? '' : recStripHTML()}</div>
+    <div id="feedList" class="${f.mode === 'shorts' ? 'sgrid' : 'feed-list'}"></div>
+    <div id="feedMore" class="feed-more"></div>`;
+  $('#fNew', el).addEventListener('click', () => openComposer(f.mode === 'shorts' ? 'short' : 'post'));
+  $('#fSearch', el).addEventListener('click', searchTag);
+  $$('[data-feed]', el).forEach(b => b.addEventListener('click', () => { f.auto = false; if (f.mode === b.dataset.feed) return; f.mode = b.dataset.feed; f.loaded = false; f.list = []; renderFeed(); }));
+  bindRecs($('#recWrap', el));
+  const list = $('#feedList', el);
+  bindPosts(list);
+  list.addEventListener('click', e => { const t = e.target.closest('[data-si]'); if (t) openShorts(f.list.filter(p => p.kind === 'short'), +t.dataset.si); });
+  if (f.loaded) drawFeed(f.list, true); else loadFeed(true);
+  feedObs?.disconnect(); feedObs?.observe($('#feedMore', el));
+}
+const feedObs = 'IntersectionObserver' in window ? new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && S.feed.more && !S.feed.loading && S.feed.loaded) loadFeed(false); }, { rootMargin: '600px' }) : null;
+async function loadFeed(reset) {
+  const f = S.feed, seq = ++f.seq;
+  if (reset) { f.list = []; f.more = true; }
+  f.loading = true; drawFeedMore();
+  try {
+    const got = await api.feed({ mode: f.mode, before: reset ? null : f.list.at(-1)?.created_at, limit: FEED_PAGE });
+    if (seq !== f.seq) return;
+    got.forEach(p => S.postMap.set(p.id, p));
+    f.list.push(...got); f.more = got.length === FEED_PAGE; f.loaded = true;
+    if (S.tab === 'feed') drawFeed(got, reset);
+  } catch (ex) { if (seq === f.seq) { f.more = false; f.err = ex.message || String(ex); } }
+  finally { if (seq === f.seq) { f.loading = false; drawFeedMore(); } }
+}
+function shortTileHTML(p, i) {
+  return `<button type="button" class="s-tile" data-si="${i}" data-open="${esc(p.id)}" aria-label="${esc(person(p.author).display_name)}님의 숏폼">
+    ${p.poster ? `<img data-src="${esc(p.poster)}" alt="">` : `<video data-src="${esc(p.media[0])}" muted playsinline preload="metadata"></video>`}
+    <span class="s-meta">${avatar(person(p.author))}<b>${esc(person(p.author).display_name)}</b></span>
+    <span class="s-stat">${ic('heart', 13, '#fff')} ${p.likes || 0}${p.duration ? ` · ${fmtDur(p.duration)}` : ''}</span></button>`;
+}
+function drawFeed(items, reset) {
+  const list = $('#feedList'); if (!list) return;
+  const f = S.feed, shorts = f.mode === 'shorts';
+  const html = shorts ? items.map(p => shortTileHTML(p, f.list.filter(x => x.kind === 'short').indexOf(p))).join('') : items.map(postHTML).join('');
+  if (reset) list.innerHTML = html; else list.insertAdjacentHTML('beforeend', html);
+  setupPosts(list);
+}
+function drawFeedMore() {
+  const box = $('#feedMore'); if (!box) return;
+  const f = S.feed;
+  if (f.loading) box.innerHTML = `<div class="feed-loading"><i></i><i></i><i></i></div>`;
+  else if (f.err && !f.list.length) box.innerHTML = `<div class="empty card">${ic('alert', 32)}<br>피드를 불러오지 못했어요<br><button type="button" class="btn sm" id="fRetry" style="margin-top:10px">다시 시도</button></div>`;
+  else if (!f.list.length) box.innerHTML = `<div class="empty card feed-empty"><b>${ic(f.mode === 'shorts' ? 'shorts' : 'image', 40)}</b>${f.mode === 'following' ? '팔로우한 친구의 게시물이 여기에 보여요.<br>위의 추천 친구를 팔로우하거나 <b>전체</b> 피드를 둘러보세요' : f.mode === 'shorts' ? '아직 숏폼이 없어요. 60초 영상을 올려 보세요!' : '아직 게시물이 없어요. 첫 게시물을 올려 보세요!'}
+      <br><button type="button" class="btn sm" id="fFirst" style="margin-top:12px">${ic('plus', 15)} ${f.mode === 'shorts' ? '숏폼 올리기' : '게시물 올리기'}</button></div>`;
+  else box.innerHTML = f.more ? '' : `<p class="feed-end">${ic('check', 14)} 모두 봤어요</p>`;
+  $('#fRetry', box)?.addEventListener('click', () => { f.err = null; loadFeed(true); });
+  $('#fFirst', box)?.addEventListener('click', () => openComposer(f.mode === 'shorts' ? 'short' : 'post'));
+}
+function refreshFeed() { if (S.tab === 'feed') { S.feed.loaded = false; renderFeed(); } else S.feed.loaded = false; }
+async function searchTag() {
+  const v = await ask({ title: '해시태그 찾기', icon: 'search', ok: '찾기', input: { placeholder: '예) 겨울', maxlength: 31 } });
+  const t = String(v || '').replace(/^#/, '').trim();
+  if (t && /^[0-9A-Za-z가-힣_]{1,30}$/.test(t)) openTag(t); else if (t) toast('글자·숫자·밑줄(_)만 쓸 수 있어요', 'info');
+}
+
+/* ---------- 추천 친구 ---------- */
+const recHidden = () => new Set(JSON.parse(localStorage.getItem('mg-rec-hide') || '[]'));
+function recs(n = 12) {
+  const hide = recHidden(), mine = new Set(followingOf(S.me.id)), myH = new Set(hobbiesOf(S.profile));
+  return others().filter(p => !iFollow(p.id) && !iRequested(p.id) && !hide.has(p.id)).map(p => {
+    const via = followersOf(p.id).filter(u => mine.has(u)), fresh = p.created_at && Date.now() - new Date(p.created_at) < 14 * 864e5;
+    const same = hobbiesOf(p).filter(x => myH.has(x)).length;
+    const score = (followsMe(p.id) ? 100 : 0) + via.length * 10 + same * 3 + (fresh ? 2 : 0) + (S.online.has(p.id) ? 1 : 0);
+    const why = followsMe(p.id) ? '나를 팔로우해요' : via.length ? `${person(via[0]).display_name}님${via.length > 1 ? ` 외 ${via.length - 1}명` : ''}이 팔로우해요`
+      : same ? `취미가 ${same}개 겹쳐요` : fresh ? '정원에 새로 왔어요' : '정원의 친구';
+    return { p, score, why };
+  }).sort((a, b) => b.score - a.score || a.p.display_name.localeCompare(b.p.display_name, 'ko')).slice(0, n);
+}
+function recStripHTML() {
+  const r = recs(); if (!r.length) return '';
+  return `<div class="card rec-card"><div class="rec-head"><h3>${ic('userPlus', 17)} 추천 친구</h3><small>함께 아는 친구와 취미를 바탕으로 골랐어요</small></div>
+    <div class="rec-strip">${r.map(({ p, why }) => `<div class="rec" data-rec="${esc(p.id)}">
+      <button type="button" class="rec-x" data-rx="${esc(p.id)}" aria-label="${esc(p.display_name)}님 추천 숨기기">${ic('x', 13)}</button>
+      <button type="button" class="rec-who" data-ru="${esc(p.id)}">${avatar(p, 'big')}<b>${esc(p.display_name)}${lockMark(p.id)}</b><small>${esc(why)}</small></button>
+      ${followBtn(p.id)}</div>`).join('')}</div></div>`;
+}
+function bindRecs(root) {
+  if (!root) return;
+  $$('[data-rx]', root).forEach(b => b.addEventListener('click', () => {
+    const h = recHidden(); h.add(b.dataset.rx); localStorage.setItem('mg-rec-hide', JSON.stringify([...h].slice(-200)));
+    b.closest('.rec').remove(); if (!$('.rec', root)) root.innerHTML = '';
+  }));
+  $$('[data-ru]', root).forEach(b => b.addEventListener('click', () => openProfileCard(b.dataset.ru)));
+  bindFollowBtns(root);
+}
+// 팔로우 버튼: 상태에 맞는 글자로 (팔로우 / 맞팔로우 / 요청됨 / 팔로잉)
+function bindFollowBtns(root) { $$('[data-fstate]', root).forEach(b => { if (b.dataset.fb) return; b.dataset.fb = '1'; b.addEventListener('click', () => toggleFollow(b.dataset.fstate)); }); }
+function syncFollowBtns() {
+  $$('[data-fstate]').forEach(b => { const id = b.dataset.fstate; b.textContent = followLabel(id); b.classList.toggle('ghost', iFollow(id) || iRequested(id)); });
+}
+async function reloadReqs() {
+  try { S.reqs = await api.followRequests(); syncFollowBtns(); renderBadges(); drawNotifs(); } catch { /* 다음 기회에 */ }
+}
+
+/* ---------- 새 게시물 ---------- */
+const imgExt = b => b.type === 'image/webp' ? 'webp' : b.type === 'image/png' ? 'png' : 'jpg';
+function pickFiles(accept, multiple) {
+  return new Promise(resolve => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = accept; inp.multiple = multiple;
+    inp.addEventListener('change', () => resolve([...inp.files]));
+    inp.click();
+  });
+}
+async function readVideo(file) {
+  if (!SHORT_TYPES[file.type]) throw new Error('MP4 · WEBM · MOV 영상만 올릴 수 있어요');
+  if (file.size > SHORT_MB * 1024 * 1024) throw new Error(`${SHORT_MB}MB보다 작은 영상을 골라 주세요 (지금 ${(file.size / 1048576).toFixed(1)}MB)`);
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('영상을 읽지 못했어요. 다른 형식(MP4)으로 시도해 주세요')); setTimeout(() => rej(new Error('영상을 읽는 데 너무 오래 걸려요')), 15000); });
+    const dur = v.duration;
+    if (!isFinite(dur) || dur <= 0) throw new Error('영상 길이를 알 수 없어요');
+    if (dur > SHORT_SEC + .5) throw new Error(`${SHORT_SEC}초보다 짧은 영상만 올릴 수 있어요 (지금 ${Math.round(dur)}초)`);
+    // 표지: 앞부분 한 장면
+    let poster = null;
+    try {
+      await new Promise((res, rej) => { v.onseeked = res; v.onerror = rej; v.currentTime = Math.min(.6, dur / 2); setTimeout(res, 4000); });
+      const k = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+      if (v.videoWidth) {
+        const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        poster = await new Promise(r => c.toBlob(r, 'image/webp', .8));
+        if (!poster || poster.type !== 'image/webp') poster = await new Promise(r => c.toBlob(r, 'image/jpeg', .82));
+      }
+    } catch { poster = null; }
+    return { file, url, dur, poster, posterUrl: poster ? URL.createObjectURL(poster) : null, w: v.videoWidth, h: v.videoHeight };
+  } catch (ex) { URL.revokeObjectURL(url); throw ex; }
+}
+function openComposer(kind = 'post', st = null) {
+  if (!isActive()) return toast(notActiveMsg('게시물을 올릴'), 'moon');
+  st ||= { kind, photos: [], video: null, body: '', vis: 'all', busy: false };
+  const release = () => { st.photos.forEach(x => URL.revokeObjectURL(x.url)); if (st.video) { URL.revokeObjectURL(st.video.url); if (st.video.posterUrl) URL.revokeObjectURL(st.video.posterUrl); } };
+  const body = openModal(`<div class="post-composer">
+    <h2>${ic('plus', 22)} 새 ${st.kind === 'short' ? '숏폼' : '게시물'}</h2>
+    <div class="seg cmp-kind" role="tablist"><button type="button" data-ck="post" class="${st.kind === 'post' ? 'on' : ''}">${ic('image', 15)} 사진 게시물</button><button type="button" data-ck="short" class="${st.kind === 'short' ? 'on' : ''}">${ic('shorts', 15)} 숏폼</button></div>
+    ${st.kind === 'post' ? `<div class="cmp-photos" id="cPhotos">
+        ${st.photos.map((x, i) => `<div class="cp"><img src="${x.url}" alt="${i + 1}번째 사진"><span class="cp-n">${i + 1}</span>
+          ${i ? `<button type="button" class="cp-left" data-cl="${i}" aria-label="앞으로">${ic('chevron', 14)}</button>` : ''}<button type="button" class="cp-x" data-cx="${i}" aria-label="빼기">${ic('x', 13)}</button></div>`).join('')}
+        ${st.photos.length < POST_PHOTOS ? `<button type="button" class="cp add" id="cAdd">${ic('camera', 24)}<small>사진 추가<br>${st.photos.length} / ${POST_PHOTOS}</small></button>` : ''}
+      </div><p class="hint">사진은 ${POST_PHOTOS}장까지, 옆으로 넘겨 보여요. 사진 없이 글만 올려도 돼요.</p>`
+      : st.video ? `<div class="cmp-video"><video src="${st.video.url}" ${st.video.posterUrl ? `poster="${st.video.posterUrl}"` : ''} controls playsinline></video>
+          <div class="cv-info"><b>${fmtDur(st.video.dur)}</b> · ${(st.video.file.size / 1048576).toFixed(1)}MB<button type="button" class="link-btn" id="cVid">다른 영상</button></div></div>`
+        : `<button type="button" class="cmp-pick" id="cVid">${ic('shorts', 34)}<b>영상 고르기</b><small>${SHORT_SEC}초 · ${SHORT_MB}MB까지 (MP4 · WEBM · MOV)<br>세로 영상이 가장 잘 어울려요</small></button>`}
+    <div class="field"><textarea class="textarea" id="cBody" maxlength="2200" rows="4" placeholder="문구를 적어 보세요. #해시태그 도 쓸 수 있어요">${esc(st.body)}</textarea><small class="cnt" id="cCnt">${st.body.length} / 2200</small></div>
+    <div class="field"><span class="label">${ic('lock', 15)} 누가 볼 수 있나요?</span><div class="vis-pick" id="cVis">${visPickHTML(st.vis)}</div></div>
+    <p class="err" id="cErr"></p>
+    <div class="modal-foot"><div class="sub" id="cStat"></div><button type="button" class="btn ghost" id="cNo">취소</button><button type="button" class="btn" id="cGo">${ic('send', 16)} 올리기</button></div>
+  </div>`, { wide: true, onClose: () => { if (!st.busy && !st.keep) release(); st.keep = false; } });
+  const again = () => { st.body = $('#cBody', body).value; st.keep = true; openComposer(st.kind, st); };
+  const err = m => { $('#cErr', body).textContent = m || ''; };
+  $$('[data-ck]', body).forEach(b => b.addEventListener('click', () => { if (st.kind !== b.dataset.ck) { st.kind = b.dataset.ck; again(); } }));
+  $('#cBody', body).addEventListener('input', e => { $('#cCnt', body).textContent = `${e.target.value.length} / 2200`; });
+  $$('[data-vis]', body).forEach(b => b.addEventListener('click', () => { st.vis = b.dataset.vis; $('#cVis', body).innerHTML = visPickHTML(st.vis); again(); }));
+  $$('[data-cx]', body).forEach(b => b.addEventListener('click', () => { const [x] = st.photos.splice(+b.dataset.cx, 1); URL.revokeObjectURL(x.url); again(); }));
+  $$('[data-cl]', body).forEach(b => b.addEventListener('click', () => { const i = +b.dataset.cl; [st.photos[i - 1], st.photos[i]] = [st.photos[i], st.photos[i - 1]]; again(); }));
+  $('#cAdd', body)?.addEventListener('click', async () => {
+    const files = await pickFiles('image/png,image/jpeg,image/webp,image/*', true);
+    if (!files.length) return;
+    const room = POST_PHOTOS - st.photos.length;
+    if (files.length > room) toast(`사진은 ${POST_PHOTOS}장까지예요. 앞의 ${room}장만 넣었어요`, 'info');
+    err('사진을 준비하는 중…');
+    for (const f of files.slice(0, room)) {
+      try { const r = await shrinkPhoto(f, 1600); st.photos.push({ ...r, url: URL.createObjectURL(r.blob) }); }
+      catch (ex) { toast(esc(`${f.name}: ${ex.message || ex}`), 'alert'); }
+    }
+    again();
+  });
+  $('#cVid', body)?.addEventListener('click', async () => {
+    const [f] = await pickFiles('video/mp4,video/webm,video/quicktime', false);
+    if (!f) return;
+    err('영상을 확인하는 중…');
+    try {
+      const v = await readVideo(f);
+      if (st.video) { URL.revokeObjectURL(st.video.url); if (st.video.posterUrl) URL.revokeObjectURL(st.video.posterUrl); }
+      st.video = v; again();
+    } catch (ex) { err(ex.message || String(ex)); }
+  });
+  $('#cNo', body).addEventListener('click', closeModal);
+  $('#cGo', body).addEventListener('click', async () => {
+    const text = $('#cBody', body).value.trim();
+    if (st.kind === 'short' && !st.video) return err('숏폼 영상을 골라 주세요');
+    if (st.kind === 'post' && !st.photos.length && !text) return err('사진을 넣거나 글을 적어 주세요');
+    const go = $('#cGo', body); go.disabled = true; st.busy = true; err('');
+    const up = [], stat = m => { $('#cStat', body).textContent = m; };
+    try {
+      let media = [], poster = null, duration = null;
+      if (st.kind === 'post') {
+        for (const [i, x] of st.photos.entries()) { stat(`사진 올리는 중 ${i + 1} / ${st.photos.length}`); const p = await api.uploadPostFile(x.blob, imgExt(x.blob)); up.push(p); media.push(p); }
+      } else {
+        stat('영상 올리는 중… 잠시만 기다려 주세요');
+        const p = await api.uploadPostFile(st.video.file, SHORT_TYPES[st.video.file.type]); up.push(p); media = [p];
+        if (st.video.poster) { poster = await api.uploadPostFile(st.video.poster, imgExt(st.video.poster)); up.push(poster); }
+        duration = Math.min(SHORT_SEC + .5, Math.round(st.video.dur * 10) / 10);
+      }
+      stat('거의 다 됐어요…');
+      const id = await api.createPost({ kind: st.kind, body: text, media, poster, duration, visibility: st.vis });
+      st.busy = false; closeModal();
+      toast(st.kind === 'short' ? '숏폼을 올렸어요!' : '게시물을 올렸어요!', st.kind === 'short' ? 'shorts' : 'image');
+      burst(['sparkle', 'heart', 'dot'], innerWidth / 2, innerHeight / 3, 16, 160);
+      S.feed.mode = st.kind === 'short' ? 'shorts' : S.feed.mode === 'shorts' ? 'all' : S.feed.mode;
+      S.feed.loaded = false; S.counts?.delete(S.me.id);
+      if (S.tab === 'feed') renderFeed(); else setTab('feed');
+      void id;
+    } catch (ex) {
+      st.busy = false; go.disabled = false; stat('');
+      api.removePostFiles(up).catch(() => {});
+      err('올리지 못했어요: ' + (/size|exceed|too large/i.test(ex.message || '') ? `파일이 너무 커요 (${SHORT_MB}MB까지)` : sendErr(ex)));
+    }
+  });
+}
+
+/* ---------- 글 보기 · 댓글 ---------- */
+let pv = null; // 지금 열린 글: { p, comments, reply }
+async function openPost(id, { focus = false } = {}) {
+  let p = S.postMap.get(id);
+  if (!p) { try { p = await api.post(id); } catch { p = null; } }
+  if (!p) return toast('볼 수 없는 게시물이에요. 지워졌거나 공개 범위 밖이에요', 'lock');
+  S.postMap.set(p.id, p);
+  pv = { p, comments: [], reply: null };
+  const body = openModal(`<div class="post-view" id="postView">${postHTML(p)}
+    <div class="cmts" id="cmts"><div class="feed-loading"><i></i><i></i><i></i></div></div>
+    <form class="cmt-form" id="cmtForm">
+      <div class="cmt-reply" id="cmtReply" hidden></div>
+      <div class="cmt-row">${avatar(S.profile)}<input class="input" id="cmtIn" maxlength="500" placeholder="댓글 달기…" autocomplete="off" aria-label="댓글"><button class="btn sm" id="cmtGo" aria-label="댓글 보내기">${ic('send', 15)}</button></div>
+    </form></div>`, { wide: true, onClose: () => { pv = null; $$('#postView video').forEach(v => v.pause()); } });
+  const view = $('#postView', body);
+  bindPosts(view); setupPosts(view);
+  view.addEventListener('click', e => {
+    const b = e.target.closest('[data-cm]'); if (!b) return;
+    const c = pv?.comments.find(x => x.id === b.dataset.id); if (!c) return;
+    if (b.dataset.cm === 'reply') { pv.reply = c.parent_id ? pv.comments.find(x => x.id === c.parent_id) || c : c; drawReplyTo(); $('#cmtIn').focus(); }
+    else if (b.dataset.cm === 'del') deleteComment(c);
+    else if (b.dataset.cm === 'who') openProfileCard(c.author);
+  });
+  $('#cmtForm', body).addEventListener('submit', async e => {
+    e.preventDefault();
+    const inp = $('#cmtIn', body), text = inp.value.trim();
+    if (!text || !pv) return;
+    if (!isActive()) return toast(notActiveMsg('댓글을 쓸'), 'moon');
+    $('#cmtGo', body).disabled = true;
+    try {
+      const c = await api.comment(pv.p.id, text, pv.reply?.id || null);
+      pv.comments.push(c); pv.p.comments = (pv.p.comments || 0) + 1; syncPost(pv.p);
+      inp.value = ''; pv.reply = null; drawReplyTo(); drawComments(c.id);
+    } catch (ex) { toast(esc(sendErr(ex)), 'alert'); }
+    finally { $('#cmtGo', body).disabled = false; }
+  });
+  if (focus && matchMedia('(pointer: fine)').matches) $('#cmtIn', body).focus();
+  try {
+    const list = await api.comments(p.id);
+    if (pv?.p.id !== p.id) return;
+    pv.comments = list.filter(c => !isBlocked(c.author));
+    if (pv.p.comments !== pv.comments.length) { pv.p.comments = pv.comments.length; syncPost(pv.p); }
+    drawComments(null, focus);
+  } catch { $('#cmts').innerHTML = '<p class="empty">댓글을 불러오지 못했어요</p>'; }
+}
+function drawReplyTo() {
+  const box = $('#cmtReply'); if (!box || !pv) return;
+  box.hidden = !pv.reply;
+  if (pv.reply) {
+    box.innerHTML = `${ic('reply', 13)} <b>${esc(person(pv.reply.author).display_name)}</b>님에게 답글 쓰는 중 <button type="button" class="link-btn" id="cmtNoReply">취소</button>`;
+    $('#cmtNoReply', box).addEventListener('click', () => { pv.reply = null; drawReplyTo(); });
+  }
+}
+function drawComments(flash = null, scroll = false) {
+  const box = $('#cmts'); if (!box || !pv) return;
+  const { p, comments } = pv, top = comments.filter(c => !c.parent_id), kids = id => comments.filter(c => c.parent_id === id);
+  const canDel = c => c.author === S.me.id || p.author === S.me.id || S.admin;
+  const one = (c, reply) => { const a = person(c.author); return `<div class="cmt ${reply ? 'reply' : ''} ${flash === c.id ? 'flash' : ''}" data-cid="${esc(c.id)}">
+      <button type="button" class="cmt-av" data-cm="who" data-id="${esc(c.id)}" aria-label="${esc(a.display_name)}님 프로필">${avatar(a)}</button>
+      <div class="cmt-main"><p><button type="button" class="cmt-name" data-cm="who" data-id="${esc(c.id)}">${esc(a.display_name)}</button>${c.author === p.author ? '<span class="cmt-op">작성자</span>' : ''} ${richText(c.body)}</p>
+        <small>${ago(c.created_at)} · <button type="button" class="link-btn" data-cm="reply" data-id="${esc(c.id)}">답글 달기</button>${canDel(c) ? ` · <button type="button" class="link-btn del" data-cm="del" data-id="${esc(c.id)}">삭제</button>` : ''}</small></div></div>`; };
+  box.innerHTML = top.length ? `<h3 class="cmt-h">${ic('chat', 15)} 댓글 ${comments.length}</h3>` + top.map(c => one(c, false) + kids(c.id).map(k => one(k, true)).join('')).join('')
+    : `<p class="cmt-empty">${ic('chat', 26)}<br>아직 댓글이 없어요. 첫 댓글을 남겨 보세요</p>`;
+  if (flash) $(`[data-cid="${CSS.escape(flash)}"]`, box)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  else if (scroll) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+async function deleteComment(c) {
+  const n = c.author === S.me.id ? '내 댓글' : `${person(c.author).display_name}님의 댓글`;
+  if (!(await ask({ title: `${n}을 지울까요?`, text: c.parent_id ? '' : '이 댓글에 달린 답글도 함께 지워져요.', icon: 'trash', ok: '삭제', danger: true }))) return;
+  try {
+    await api.deleteComment(c.id);
+    if (!pv) return;
+    const gone = new Set([c.id, ...pv.comments.filter(x => x.parent_id === c.id).map(x => x.id)]);
+    pv.comments = pv.comments.filter(x => !gone.has(x.id)); pv.p.comments = Math.max(0, (pv.p.comments || 0) - gone.size);
+    syncPost(pv.p); drawComments(); toast('댓글을 지웠어요', 'trash');
+  } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+}
+async function openLikers(p) {
+  const body = openModal(`<h2>${ic('heart', 22, '#f0739a')} 좋아요</h2><div class="fl-list" id="lkList"><div class="feed-loading"><i></i><i></i><i></i></div></div>`);
+  try {
+    const rows = (await api.likers(p.id)).filter(r => !isBlocked(r.user_id));
+    const box = $('#lkList', body); if (!box) return;
+    box.innerHTML = rows.length ? rows.map(r => { const u = person(r.user_id); return `<div class="fl-row">${avatar(u)}<span class="fl-name"><b>${esc(r.user_id === S.me.id ? u.display_name + ' (나)' : u.display_name)}</b>${lockMark(r.user_id)}<small>${esc(u.bio || '')}</small></span>${r.user_id === S.me.id ? '' : followBtn(r.user_id)}</div>`; }).join('')
+      : '<p class="empty">아직 좋아요가 없어요</p>';
+    bindFollowBtns(box);
+  } catch { $('#lkList', body).innerHTML = '<p class="empty">불러오지 못했어요</p>'; }
+}
+async function openTag(tag) {
+  tag = String(tag).toLowerCase();
+  const body = openModal(`<h2 class="tag-h">#${esc(tag)}</h2><p class="sub" id="tgSub">게시물을 찾는 중…</p><div id="tgGrid"></div>`, { wide: true });
+  try {
+    const list = await api.feed({ mode: 'tag', tag, limit: 60 });
+    list.forEach(p => S.postMap.set(p.id, p));
+    $('#tgSub', body).textContent = list.length ? `내가 볼 수 있는 게시물 ${list.length}개${list.length === 60 ? '+' : ''}` : '아직 이 해시태그로 올린 게시물이 없어요';
+    $('#tgGrid', body).innerHTML = gridHTML(list); bindGrid($('#tgGrid', body), list); fillMedia(body);
+  } catch { $('#tgSub', body).textContent = '불러오지 못했어요'; }
+}
+function gridHTML(list) {
+  if (!list.length) return '';
+  return `<div class="pgrid">${list.map(p => {
+    const src = p.kind === 'short' ? p.poster : p.media[0];
+    return `<button type="button" class="pg-tile ${p.kind}" data-open="${esc(p.id)}" aria-label="${esc(person(p.author).display_name)}님의 ${p.kind === 'short' ? '숏폼' : '게시물'}">
+      ${src ? `<img data-src="${esc(src)}" alt="">` : p.kind === 'short' ? `<video data-src="${esc(p.media[0])}" muted playsinline preload="metadata"></video>` : `<span class="pg-text">${esc(p.body.slice(0, 80))}</span>`}
+      ${p.kind === 'short' ? `<span class="pg-badge">${ic('play', 13, '#fff')}${p.duration ? fmtDur(p.duration) : ''}</span>` : p.media.length > 1 ? `<span class="pg-badge">${ic('layers', 13, '#fff')}</span>` : ''}
+      ${p.visibility !== 'all' ? `<span class="pg-vis">${ic(VIS[p.visibility][1], 11, '#fff')}</span>` : ''}
+      <span class="pg-hover">${ic('heart', 14, '#fff')} ${p.likes || 0} &nbsp; ${ic('chat', 14, '#fff')} ${p.comments || 0}</span></button>`;
+  }).join('')}</div>`;
+}
+function bindGrid(root, list) {
+  root.addEventListener('click', e => {
+    const t = e.target.closest('[data-open]'); if (!t) return;
+    const p = S.postMap.get(t.dataset.open); if (!p) return;
+    const all = Array.isArray(list) ? list : list.filter(() => true);
+    if (p.kind === 'short') { const s = all.filter(x => x.kind === 'short'); openShorts(s, Math.max(0, s.indexOf(p))); } else openPost(p.id);
+  });
+}
+
+/* ---------- 숏폼 전체 화면 ---------- */
+let shortsMuted = false;
+function openShorts(list, start = 0) {
+  if (!list.length) return;
+  list.forEach(p => S.postMap.set(p.id, p));
+  closeShorts();
+  const wrap = document.createElement('div');
+  wrap.className = 'shorts-view'; wrap.id = 'shortsView'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-label', '숏폼');
+  wrap.innerHTML = `<button type="button" class="sv-close" id="svClose" aria-label="닫기">${ic('x', 22, '#fff')}</button>
+    <button type="button" class="sv-mute" id="svMute" aria-label="소리 켜기 · 끄기">${ic(shortsMuted ? 'mute' : 'volume', 20, '#fff')}</button>
+    <div class="sv-track">${list.map(p => { const a = person(p.author); return `<section class="sv-item" data-post="${esc(p.id)}">
+      <video class="sv-video" data-src="${esc(p.media[0])}" ${p.poster ? `data-poster="${esc(p.poster)}"` : ''} playsinline loop preload="metadata"></video>
+      <button type="button" class="sv-tap" data-sv="tap" aria-label="재생 · 멈춤"></button><span class="sv-paused">${ic('play', 46, '#fff')}</span>
+      <div class="sv-side">
+        <button type="button" class="sv-btn sv-like ${p.liked ? 'on' : ''}" data-sv="like">${ic('heart', 28, '#fff')}<small>${p.likes || '좋아요'}</small></button>
+        <button type="button" class="sv-btn sv-cmt" data-sv="cmt">${ic('chat', 27, '#fff')}<small>${p.comments || '댓글'}</small></button>
+        <button type="button" class="sv-btn sv-save ${p.saved ? 'on' : ''}" data-sv="save">${ic('bookmark', 26, '#fff')}<small>저장</small></button>
+        <button type="button" class="sv-btn" data-sv="share">${ic('send', 25, '#fff')}<small>공유</small></button>
+        <button type="button" class="sv-btn" data-sv="more">${ic('more', 25, '#fff')}</button></div>
+      <div class="sv-info"><div class="sv-who"><button type="button" class="sv-author" data-sv="author">${avatar(a)}<b>${esc(a.display_name)}</b></button>${p.author === S.me.id ? '' : followBtn(p.author, 'sm sv-follow')}</div>
+        ${p.body ? `<div class="sv-body">${richText(p.body)}</div>` : ''}<small class="sv-time">${ago(p.created_at)} · ${ic(VIS[p.visibility][1], 11, '#fff')} ${VIS[p.visibility][0]}</small></div>
+      <div class="sv-bar"><i></i></div></section>`; }).join('')}</div>`;
+  document.body.appendChild(wrap); lockScroll();
+  const track = $('.sv-track', wrap);
+  const obs = new IntersectionObserver(es => es.forEach(e => {
+    const v = $('video', e.target);
+    if (e.isIntersecting && e.intersectionRatio > .6) { v.muted = shortsMuted; v.dataset.vis = '1'; if (v.src) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
+    else { v.dataset.vis = ''; v.pause(); }
+  }), { root: track, threshold: [0, .6, 1] });
+  $$('.sv-item', wrap).forEach(s => {
+    obs.observe(s);
+    const v = $('video', s), bar = $('.sv-bar i', s);
+    v.addEventListener('timeupdate', () => { bar.style.width = (v.duration ? v.currentTime / v.duration * 100 : 0) + '%'; });
+    v.addEventListener('play', () => s.classList.remove('paused'));
+    v.addEventListener('pause', () => s.classList.add('paused'));
+  });
+  wrap._obs = obs;
+  fillMedia(wrap).then(() => $$('.sv-item video', wrap).forEach(v => { if (v.dataset.vis && v.src) { v.muted = shortsMuted; v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); } }));
+  requestAnimationFrame(() => { track.scrollTop = track.clientHeight * start; });
+  bindFollowBtns(wrap);
+  wrap.addEventListener('click', e => {
+    const tag = e.target.closest('[data-tag]'); if (tag) { closeShorts(); return openTag(tag.dataset.tag); }
+    const b = e.target.closest('[data-sv]'), s = e.target.closest('.sv-item'); if (!b || !s) return;
+    const p = S.postMap.get(s.dataset.post), v = $('video', s), a = b.dataset.sv;
+    if (a === 'tap') { if (v.paused) v.play().catch(() => {}); else v.pause(); }
+    else if (a === 'like') toggleLike(p, b);
+    else if (a === 'save') toggleSave(p);
+    else if (a === 'cmt') { v.pause(); openPost(p.id, { focus: true }); }
+    else if (a === 'share') sharePost(p);
+    else if (a === 'more') postMenu(p);
+    else if (a === 'author') { closeShorts(); openProfileCard(p.author); }
+  });
+  wrap.addEventListener('dblclick', e => {
+    const s = e.target.closest('.sv-item'); if (!s || e.target.closest('.sv-side, .sv-info')) return;
+    const p = S.postMap.get(s.dataset.post); if (p && !p.liked) toggleLike(p, $('.sv-like', s));
+    burst(['heart', 'heart', 'sparkle'], e.clientX, e.clientY, 12, 110);
+  });
+  $('#svClose', wrap).addEventListener('click', closeShorts);
+  $('#svMute', wrap).addEventListener('click', () => {
+    shortsMuted = !shortsMuted; $('#svMute', wrap).innerHTML = ic(shortsMuted ? 'mute' : 'volume', 20, '#fff');
+    $$('.sv-item video', wrap).forEach(v => { v.muted = shortsMuted; });
+  });
+  wrap._key = e => {
+    if (modal.open) return;
+    if (e.key === 'Escape') closeShorts();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); track.scrollBy({ top: (e.key === 'ArrowDown' ? 1 : -1) * track.clientHeight, behavior: 'smooth' }); }
+  };
+  addEventListener('keydown', wrap._key);
+  $('#svClose', wrap).focus();
+}
+function closeShorts() {
+  const w = $('#shortsView'); if (!w) return;
+  w._obs?.disconnect(); removeEventListener('keydown', w._key);
+  $$('video', w).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
+  w.remove(); if (!modal.open) unlockScroll();
+}
+
+/* ---------- 알림함 ---------- */
+const NOTIF = {
+  follow: ['userPlus', '님이 나를 팔로우하기 시작했어요'], follow_request: ['lock', '님이 팔로우를 요청했어요'], follow_accept: ['userCheck', '님이 팔로우 요청을 수락했어요'],
+  like: ['heart', '님이 내 게시물을 좋아해요'], comment: ['chat', '님이 내 게시물에 댓글을 남겼어요'], reply: ['reply', '님이 내 댓글에 답글을 남겼어요'],
+};
+const unreadNotifs = () => S.notifs.filter(n => !n.read_at && n.kind !== 'follow_request' && !isBlocked(n.actor)).length;
+let nfOpen = null; // 알림함을 열었을 때 새 알림이던 것들
+function openNotifs() {
+  nfOpen = new Set(S.notifs.filter(n => !n.read_at).map(n => n.id));
+  openModal(`<div class="notif-wrap"><h2>${ic('bell', 22)} 알림</h2><div id="nfBody"></div></div>`, { onClose: () => { nfOpen = null; } });
+  drawNotifs();
+  if (nfOpen.size) {
+    const now = new Date().toISOString();
+    S.notifs.forEach(n => { n.read_at ||= now; }); renderBadges();
+    api.readNotifications().catch(() => {});
+  }
+  api.notifications().then(n => { S.notifs = n; drawNotifs(); renderBadges(); }).catch(() => {});
+}
+function notifRow(n) {
+  const a = person(n.actor), [icn, txt] = NOTIF[n.kind] || ['bell', ''];
+  const action = n.kind === 'follow' || n.kind === 'follow_accept' ? followBtn(n.actor) : n.post_id ? `<span class="nf-go">${ic('chevron', 15)}</span>` : '';
+  return `<div class="nf-row ${nfOpen?.has(n.id) ? 'new' : ''}" data-nf="${esc(n.id)}">
+    <button type="button" class="nf-av" data-nu="${esc(n.actor)}" aria-label="${esc(a.display_name)}님 프로필">${avatar(a)}<span class="nf-ic k-${n.kind}">${ic(icn, 11, '#fff')}</span></button>
+    <button type="button" class="nf-txt" ${n.post_id ? `data-np="${esc(n.post_id)}"` : `data-nu="${esc(n.actor)}"`}><span><b>${esc(a.display_name)}</b>${txt}${n.comment?.body ? `<q>${esc(n.comment.body.slice(0, 60))}</q>` : ''}</span><small>${ago(n.created_at)}</small></button>
+    ${action}</div>`;
+}
+function drawNotifs() {
+  const box = $('#nfBody'); if (!box) return;
+  const reqs = incomingReqs(), list = S.notifs.filter(n => n.kind !== 'follow_request' && !isBlocked(n.actor) && (S.people.has(n.actor)));
+  const fresh = list.filter(n => nfOpen?.has(n.id)), old = list.filter(n => !nfOpen?.has(n.id));
+  const r = recs(5);
+  box.innerHTML = `
+    ${reqs.length ? `<h3 class="nf-h">${ic('lock', 15)} 팔로우 요청 <small>${reqs.length}</small></h3>${reqs.map(q => { const a = person(q.requester); return `<div class="nf-row req">
+      <button type="button" class="nf-av" data-nu="${esc(q.requester)}">${avatar(a)}</button>
+      <button type="button" class="nf-txt" data-nu="${esc(q.requester)}"><span><b>${esc(a.display_name)}</b>님이 팔로우를 요청했어요</span><small>${ago(q.created_at)}${followsMe(q.requester) ? '' : iFollow(q.requester) ? ' · 내가 팔로우하는 친구' : ''}</small></button>
+      <button type="button" class="btn sm" data-acc="${esc(q.requester)}">수락</button><button type="button" class="btn ghost sm" data-dec="${esc(q.requester)}">삭제</button></div>`; }).join('')}` : ''}
+    ${fresh.length ? `<h3 class="nf-h">새 알림</h3>${fresh.map(notifRow).join('')}` : ''}
+    ${old.length ? `<h3 class="nf-h">${fresh.length ? '이전 알림' : '최근 알림'}</h3>${old.map(notifRow).join('')}` : ''}
+    ${!reqs.length && !list.length ? `<p class="empty nf-empty">${ic('bell', 36)}<br>아직 알림이 없어요<br><small>누가 나를 팔로우하거나 내 게시물에 좋아요·댓글을 남기면 여기에 보여요</small></p>` : ''}
+    ${r.length ? `<h3 class="nf-h">${ic('userPlus', 15)} 추천 친구</h3>${r.map(({ p, why }) => `<div class="nf-row"><button type="button" class="nf-av" data-nu="${esc(p.id)}">${avatar(p)}</button>
+      <button type="button" class="nf-txt" data-nu="${esc(p.id)}"><span><b>${esc(p.display_name)}</b>${lockMark(p.id)}</span><small>${esc(why)}</small></button>${followBtn(p.id)}</div>`).join('')}` : ''}`;
+  $$('[data-nu]', box).forEach(b => b.addEventListener('click', () => openProfileCard(b.dataset.nu)));
+  $$('[data-np]', box).forEach(b => b.addEventListener('click', () => openPost(b.dataset.np, { focus: true })));
+  $$('[data-acc]', box).forEach(b => b.addEventListener('click', () => answerRequest(b.dataset.acc, true)));
+  $$('[data-dec]', box).forEach(b => b.addEventListener('click', () => answerRequest(b.dataset.dec, false)));
+  bindFollowBtns(box);
+}
+async function answerRequest(id, accept) {
+  const n = person(id).display_name;
+  try {
+    if (accept) {
+      await api.acceptRequest(id);
+      if (!S.social.follows.some(f => f.follower === id && f.followee === S.me.id)) S.social.follows.push({ follower: id, followee: S.me.id, created_at: new Date().toISOString() });
+      toast(`<b>${esc(n)}</b>님의 팔로우 요청을 수락했어요${iFollow(id) ? '' : '<br><small>눌러서 맞팔로우하기</small>'}`, 'userCheck', () => { if (!iFollow(id) && !iRequested(id)) toggleFollow(id); });
+    } else { await api.declineRequest(id); toast('요청을 삭제했어요. 상대에게 알리지 않아요', 'check'); }
+    S.reqs = S.reqs.filter(r => !(r.requester === id && r.target === S.me.id));
+    S.notifs = S.notifs.filter(x => !(x.kind === 'follow_request' && x.actor === id));
+    renderBadges(); drawNotifs(); refreshFriends();
+  } catch (ex) { toast(esc(ex.message || ex), 'alert'); reloadReqs(); }
+}
+function onNotification(n) {
+  if (!n || isBlocked(n.actor) || S.notifs.some(x => x.id === n.id)) return;
+  if (['follow', 'follow_request', 'follow_accept', 'like'].includes(n.kind)) S.notifs = S.notifs.filter(x => !(x.kind === n.kind && x.actor === n.actor && x.post_id === n.post_id));
+  if (nfOpen) n.read_at = new Date().toISOString();
+  S.notifs.unshift(n);
+  if (!S.people.has(n.actor)) refreshPeople().catch(() => {});
+  if (n.kind === 'follow_request' || n.kind === 'follow_accept') reloadReqs();
+  if (n.kind === 'follow_accept') { reloadSocial(); refreshFeed(); }
+  if (nfOpen) { nfOpen.add(n.id); api.readNotifications().catch(() => {}); }
+  const name = person(n.actor).display_name, [icn, txt] = NOTIF[n.kind] || ['bell', ''];
+  chime();
+  const follow = n.kind === 'follow' && !iFollow(n.actor) && !iRequested(n.actor);
+  toast(`<b>${esc(name)}</b>${txt}${follow ? '<br><small>눌러서 맞팔로우하기</small>' : n.kind === 'follow_request' ? '<br><small>눌러서 확인하기</small>' : ''}`, icn,
+    () => follow ? toggleFollow(n.actor) : n.post_id ? openPost(n.post_id, { focus: true }) : openNotifs());
+  notify(n.kind === 'follow' ? '새 팔로워' : 'Memory Garden', `${name}${txt}`, { t: 'notifs' }, 'notif-' + n.kind);
+  renderBadges(); drawNotifs();
+}
+
 /* ================= 관리자 ================= */
 // 신고 처리 · 회원 이용 정지/해제 · 법정대리인 동의 승인 · 조치 기록. 서버 함수가 관리자인지 다시 확인한다.
 const ADMIN_STATUS = { active: ['이용 중', 'ok'], guardian_pending: ['동의 대기', 'wait'], suspended: ['정지', 'bad'] };
 const REPORT_STATUS = [['open', '접수'], ['reviewing', '확인 중'], ['closed', '처리 완료']];
-const ADMIN_ACTIONS = { grant_admin: '관리자 지정', revoke_admin: '관리자 해제', unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
+const ADMIN_ACTIONS = { grant_admin: '관리자 지정', revoke_admin: '관리자 해제', unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', delete_post: '게시물 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
 let adminState = { tab: 'reports', q: '', all: false, blockUser: null };
 const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${t}</span>`; };
 async function openAdmin(tab = adminState.tab) {
@@ -2867,44 +3630,95 @@ function tasteLine(p) {
     ${p.fav_song ? `<span class="song">${ic('music', 13)}<span>${esc(p.fav_song)}</span></span>` : ''}
     ${h.length ? `<span class="hob">${h.slice(0, 3).map(x => `<i class="${mine.has(x) ? 'same' : ''}">${esc(x)}</i>`).join('')}${h.length > 3 ? `<i class="more">+${h.length - 3}</i>` : ''}</span>` : ''}</button>`;
 }
-function openProfileCard(id) {
-  const me = id === S.me.id, p = me ? { ...person(id), ...S.profile } : person(id);
+function tasteHTML(p, me) {
   const h = hobbiesOf(p), t = tastesOf(p), myH = new Set(hobbiesOf(S.profile)), myT = tastesOf(S.profile);
-  const commonH = me ? [] : h.filter(x => myH.has(x));
-  const commonT = me ? [] : TASTES.filter(([k]) => sameTxt(t[k], myT[k]));
-  const sameSong = !me && sameTxt(p.fav_song, S.profile.fav_song);
-  const shared = commonH.length + commonT.length + (sameSong ? 1 : 0);
+  const commonH = me ? [] : h.filter(x => myH.has(x)), commonT = me ? [] : TASTES.filter(([k]) => sameTxt(t[k], myT[k]));
+  const sameSong = !me && sameTxt(p.fav_song, S.profile.fav_song), shared = commonH.length + commonT.length + (sameSong ? 1 : 0);
   const empty = !p.fav_song && !h.length && !Object.keys(t).length;
   const yt = q => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
-  const days = p.created_at ? Math.max(1, Math.floor((Date.now() - new Date(p.created_at)) / 86400000) + 1) : null;
-  const body = openModal(`<div class="pcard">
-    <div class="pcard-cover" style="${coverCSS(p)}"></div>
-    <div class="pcard-top">${avatar(p, 'huge')}<div class="pcard-name"><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}</h2>${opTag(id)}${moodChip(id)}</div></div>
-    ${p.bio ? `<p class="pcard-bio">${esc(p.bio)}</p>` : ''}
-    <div class="pcard-stats">
-      <button type="button" data-pfl="followers"><b>${followersOf(id).length}</b><small>팔로워</small></button>
-      <button type="button" data-pfl="following"><b>${followingOf(id).length}</b><small>팔로잉</small></button>
-      ${days ? `<div><b>${days.toLocaleString('ko-KR')}일</b><small>정원에 온 지</small></div>` : ''}
-    </div>
-    ${!me && shared ? `<p class="pcard-match">${ic('heart', 14, '#f0739a')} 나와 취향이 <b>${shared}개</b> 겹쳐요</p>` : ''}
+  return `${!me && shared ? `<p class="pcard-match">${ic('heart', 14, '#f0739a')} 나와 취향이 <b>${shared}개</b> 겹쳐요</p>` : ''}
     ${p.fav_song ? `<div class="pcard-song${sameSong ? ' same' : ''}"><span class="ic-box">${ic('music', 20, '#fff')}</span><div><small>좋아하는 노래</small><b>${esc(p.fav_song)}</b></div>
       <a class="btn ghost sm" href="${esc(yt(p.fav_song))}" target="_blank" rel="noopener noreferrer">${ic('play', 14)} 들어 보기</a></div>` : ''}
     ${h.length ? `<h3>${ic('star', 16, '#f0b429')} 취미</h3><div class="chips hob-chips">${h.map(x => `<span class="chip ${myH.has(x) && !me ? 'same' : ''}">${esc(x)}${myH.has(x) && !me ? ' ' + ic('check', 12) : ''}</span>`).join('')}</div>` : ''}
     ${Object.keys(t).length ? `<h3>${ic('sparkle', 16, '#7b74d6')} 취향</h3><dl class="taste-grid">${TASTES.filter(([k]) => t[k]).map(([k, n, icn]) => `<div class="${!me && sameTxt(t[k], myT[k]) ? 'same' : ''}"><dt>${ic(icn, 14)} ${n}</dt><dd>${esc(t[k])}</dd></div>`).join('')}</dl>` : ''}
     ${empty ? `<p class="empty">${me ? '아직 취향 카드를 채우지 않았어요' : `${esc(p.display_name)}님은 아직 취향 카드를 채우지 않았어요`}</p>` : ''}
+    ${me ? `<button type="button" class="btn ghost sm" data-pc="taste" style="margin-top:10px">${ic('pen', 14)} 취향 카드 고치기</button>` : ''}`;
+}
+let pcState = null;
+function openProfileCard(id, tab = null) {
+  closeShorts();
+  const me = id === S.me.id, p = me ? { ...person(id), ...S.profile } : person(id);
+  const days = p.created_at ? Math.max(1, Math.floor((Date.now() - new Date(p.created_at)) / 86400000) + 1) : null;
+  const link = safeLink(p.link), cnt = S.counts.get(id);
+  const via = me ? [] : followersOf(id).filter(u => u !== S.me.id && iFollow(u));
+  const info = [p.birthday && `<span class="${isBirthday(p.birthday) ? 'bday-today' : ''}">${ic('cake', 14)} ${isBirthday(p.birthday) ? '오늘 생일이에요!' : fmtBirthday(p.birthday)}</span>`,
+    p.location && `<span>${ic('pin', 14)} ${esc(p.location)}</span>`, p.job && `<span>${ic('briefcase', 14)} ${esc(p.job)}</span>`,
+    link && `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer nofollow ugc">${ic('link', 14)} ${esc(link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 40))}</a>`,
+    days && `<span>${ic('calendar', 14)} 정원에 온 지 ${days.toLocaleString('ko-KR')}일</span>`].filter(Boolean);
+  pcState = { id, tab: tab || 'posts', lists: {} };
+  const body = openModal(`<div class="pcard">
+    <div class="pcard-cover" style="${coverCSS(p)}"></div>
+    <div class="pcard-top">${avatar(p, 'huge')}<div class="pcard-name"><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}${p.is_private ? `<span class="lock-mark big" title="비공개 계정">${ic('lock', 13)}</span>` : ''}</h2>${opTag(id)}${moodChip(id)}${!me && followsMe(id) ? '<span class="f-tag">나를 팔로우해요</span>' : ''}</div></div>
+    ${p.bio ? `<p class="pcard-bio">${esc(p.bio)}</p>` : ''}
+    ${info.length ? `<div class="pcard-info">${info.join('')}</div>` : ''}
+    <div class="pcard-stats">
+      <button type="button" data-pc="tabposts"><b data-pcount>${cnt ? cnt.posts + cnt.shorts : '·'}</b><small>게시물</small></button>
+      <button type="button" data-pfl="followers"><b>${followersOf(id).length}</b><small>팔로워</small></button>
+      <button type="button" data-pfl="following"><b>${followingOf(id).length}</b><small>팔로잉</small></button>
+    </div>
+    ${via.length ? `<button type="button" class="pcard-via" data-pfl="followers"><span class="pair">${via.slice(0, 3).map(u => avatar(person(u))).join('')}</span><span><b>${esc(person(via[0]).display_name)}</b>님${via.length > 1 ? ` 외 ${via.length - 1}명` : ''}이 팔로우해요</span></button>` : ''}
+    <div class="pcard-acts">${me ? `<button type="button" class="btn" data-pc="edit">${ic('pen', 15)} 프로필 편집</button><button type="button" class="btn ghost" data-pc="new">${ic('plus', 15)} 새 게시물</button>`
+      : `${followBtn(id, '')}<button type="button" class="btn ghost" data-pc="chat">${ic('chat', 15)} 대화</button><button type="button" class="btn ghost" data-pc="letter">${ic('mail', 15)} 편지</button><button type="button" class="btn ghost icon-only" data-pc="more" aria-label="더 보기">${ic('more', 16)}</button>`}</div>
+    <div class="pcard-tabs" role="tablist">${[['posts', '게시물', 'grid'], ['shorts', '숏폼', 'shorts'], ['taste', '취향', 'music'], ...(me ? [['saved', '저장됨', 'bookmark']] : [])]
+      .map(([k, n, icn]) => `<button type="button" role="tab" data-pt="${k}" aria-label="${n}">${ic(icn, 17)}<span>${n}</span></button>`).join('')}</div>
+    <div class="pcard-tab" id="pcTab"></div>
     <div class="pcard-id"><span>${ic('idcard', 14)} ID</span><code>${esc(id)}</code><button type="button" class="link-btn" id="pcCopy">복사</button></div>
-    <div class="modal-foot"><div class="sub"></div>${me ? `<button type="button" class="btn ghost" id="pcTaste">${ic('music', 15)} 취향 카드</button><button type="button" class="btn" id="pcEdit">${ic('pen', 15)} 프로필 편집</button>`
-      : `<button type="button" class="btn ghost" id="pcMore" aria-label="더 보기">${ic('more', 16)}</button><button type="button" class="btn ghost" id="pcLetter">${ic('mail', 15)} 편지</button><button type="button" class="btn" id="pcChat">${ic('chat', 15)} 대화하기</button>`}</div>
-  </div>`);
+  </div>`, { wide: true, onClose: () => { pcState = null; } });
+  const card = $('.pcard', body);
   $('#pcCopy', body).addEventListener('click', () => copyText(id, 'ID를 복사했어요'));
   $$('[data-pfl]', body).forEach(b => b.addEventListener('click', () => openFollowList(id, b.dataset.pfl)));
-  if (me) {
-    $('#pcTaste', body).addEventListener('click', openTasteEditor);
-    return $('#pcEdit', body).addEventListener('click', () => openMe());
-  }
-  $('#pcChat', body).addEventListener('click', () => { closeModal(); setTab('chat'); openChat(id); });
-  $('#pcLetter', body).addEventListener('click', () => { closeModal(); S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); });
-  $('#pcMore', body).addEventListener('click', e => friendMenu(id, e.currentTarget));
+  $$('[data-pt]', body).forEach(b => b.addEventListener('click', () => { pcState.tab = b.dataset.pt; drawProfileTab(); }));
+  bindFollowBtns(card);
+  card.addEventListener('click', e => {
+    const b = e.target.closest('[data-pc]'); if (!b) return;
+    const a = b.dataset.pc;
+    if (a === 'edit') openMe();
+    else if (a === 'taste') openTasteEditor();
+    else if (a === 'new') openComposer('post');
+    else if (a === 'tabposts') { pcState.tab = 'posts'; drawProfileTab(); }
+    else if (a === 'chat') { closeModal(); setTab('chat'); openChat(id); }
+    else if (a === 'letter') { closeModal(); S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); }
+    else if (a === 'more') friendMenu(id, b);
+    else if (a === 'more-posts') loadProfileTab(true);
+  });
+  bindGrid($('#pcTab', body), { filter: f => (pcState?.lists[pcState.tab] || []).filter(f) });
+  api.postCounts(id).then(c => { S.counts.set(id, c); const b = $('[data-pcount]', body); if (b && pcState?.id === id) b.textContent = c.posts + c.shorts; }).catch(() => {});
+  drawProfileTab();
+}
+function drawProfileTab() {
+  const box = $('#pcTab'); if (!box || !pcState) return;
+  const { id, tab } = pcState, me = id === S.me.id, p = me ? { ...person(id), ...S.profile } : person(id);
+  $$('[data-pt]').forEach(b => { b.classList.toggle('on', b.dataset.pt === tab); b.setAttribute('aria-selected', b.dataset.pt === tab); });
+  if (tab === 'taste') return (box.innerHTML = tasteHTML(p, me));
+  if (!canSeePosts(id)) return (box.innerHTML = `<div class="pc-lock">${ic('lock', 34)}<b>비공개 계정이에요</b><small>${iRequested(id) ? '팔로우 요청을 보냈어요. 수락되면 게시물과 숏폼을 볼 수 있어요' : '팔로우 요청이 수락되면 게시물과 숏폼을 볼 수 있어요'}</small></div>`);
+  const l = pcState.lists[tab];
+  if (!l) { box.innerHTML = '<div class="feed-loading"><i></i><i></i><i></i></div>'; return loadProfileTab(false); }
+  box.innerHTML = l.items.length ? gridHTML(l.items) + (l.more ? `<button type="button" class="btn ghost sm pc-more" data-pc="more-posts">더 보기</button>` : '')
+    : `<div class="pc-lock">${ic(tab === 'shorts' ? 'shorts' : tab === 'saved' ? 'bookmark' : 'image', 34)}<b>${tab === 'saved' ? '저장한 게시물이 없어요' : tab === 'shorts' ? '아직 숏폼이 없어요' : '아직 게시물이 없어요'}</b>
+      <small>${tab === 'saved' ? '게시물의 책갈피 버튼을 누르면 여기에 모여요. 나만 볼 수 있어요' : me ? '첫 게시물을 올려 보세요' : ''}</small>
+      ${me && tab !== 'saved' ? `<button type="button" class="btn sm" data-pc="new">${ic('plus', 14)} 올리기</button>` : ''}</div>`;
+  fillMedia(box);
+}
+async function loadProfileTab(more) {
+  if (!pcState) return;
+  const { id, tab } = pcState, key = `${id}:${tab}`, cur = pcState.lists[tab];
+  try {
+    const got = await api.feed({ mode: tab === 'saved' ? 'saved' : tab, author: tab === 'saved' ? null : id, before: more ? cur?.items.at(-1)?.created_at : null, limit: 30 });
+    if (!pcState || `${pcState.id}:${pcState.tab}` !== key) { if (pcState) pcState.lists[tab] = { items: (more ? cur.items : []).concat(got), more: got.length === 30 }; return; }
+    got.forEach(p => S.postMap.set(p.id, p));
+    pcState.lists[tab] = { items: (more ? cur.items : []).concat(got), more: got.length === 30 };
+    drawProfileTab();
+  } catch { if (pcState && `${pcState.id}:${pcState.tab}` === key) $('#pcTab').innerHTML = '<p class="empty">불러오지 못했어요</p>'; }
 }
 function openTasteEditor() {
   const p = S.profile;
@@ -2970,8 +3784,8 @@ function drawFollowList() {
   const { id, tab } = flState;
   $$('#flSeg [data-flt]').forEach(b => b.classList.toggle('on', b.dataset.flt === tab));
   const ids = (tab === 'followers' ? followersOf(id) : followingOf(id)).sort((a, b) => person(a).display_name.localeCompare(person(b).display_name, 'ko'));
-  box.innerHTML = ids.length ? ids.map(u => { const p = person(u); return `<div class="fl-row">${avatar(p)}<span class="fl-name"><b>${esc(u === S.me.id ? p.display_name + ' (나)' : p.display_name)}</b>${starMark(u)}<small>${esc(p.bio || '')}</small></span>
-      ${u === S.me.id ? '' : `<button type="button" class="btn sm ${iFollow(u) ? 'ghost' : ''}" data-flf="${esc(u)}">${iFollow(u) ? '팔로잉' : followsMe(u) ? '맞팔로우' : '팔로우'}</button>`}</div>`; }).join('')
+  box.innerHTML = ids.length ? ids.map(u => { const p = person(u); return `<div class="fl-row">${avatar(p)}<span class="fl-name"><b>${esc(u === S.me.id ? p.display_name + ' (나)' : p.display_name)}</b>${starMark(u)}${lockMark(u)}<small>${esc(p.bio || '')}</small></span>
+      ${u === S.me.id ? '' : `<button type="button" class="btn sm ${iFollow(u) || iRequested(u) ? 'ghost' : ''}" data-flf="${esc(u)}">${followLabel(u)}</button>`}</div>`; }).join('')
     : `<p class="empty">${tab === 'followers' ? '아직 팔로워가 없어요' : '아직 팔로우한 친구가 없어요'}</p>`;
   $$('[data-flf]', box).forEach(b => b.addEventListener('click', () => toggleFollow(b.dataset.flf)));
 }
@@ -3094,7 +3908,8 @@ const myUpload = u => typeof u === 'string' && (u.includes('/mg-avatars/') || u.
 
 function openMe(draft = null) {
   const p = S.profile;
-  const d = draft && typeof draft.name === 'string' ? draft : { name: p.display_name, bio: p.bio || '', cover: p.cover || null };
+  const d = draft && typeof draft.name === 'string' ? draft : { name: p.display_name, bio: p.bio || '', cover: p.cover || null,
+    bm: p.birthday ? +p.birthday.slice(0, 2) : '', bd: p.birthday ? +p.birthday.slice(3) : '', loc: p.location || '', job: p.job || '', link: p.link || '', priv: !!p.is_private };
   const viewers = id => S.multi.members.filter(m => m.profile_id === id).length;
   const prev = () => ({ ...p, display_name: d.name || p.display_name, bio: d.bio, cover: d.cover });
   const body = openModal(`
@@ -3113,6 +3928,17 @@ function openMe(draft = null) {
           <button type="button" class="cv auto ${d.cover ? '' : 'on'}" data-cover="" role="radio" aria-checked="${!d.cover}" title="자동"><span style="${coverCSS({ id: p.id })}"></span><small>자동</small></button>
           ${Object.entries(COVERS).map(([k, [n]]) => `<button type="button" class="cv ${d.cover === k ? 'on' : ''}" data-cover="${k}" role="radio" aria-checked="${d.cover === k}" title="${n}"><span style="${coverCSS({ cover: k })}"></span><small>${n}</small></button>`).join('')}
         </div></div>
+      <div class="field"><span class="label">${ic('idcard', 16)} 자세한 정보 <small style="font-weight:400;color:var(--ink-faint)">비워 둔 칸은 보이지 않아요</small></span>
+        <div class="me-details">
+          <label class="md-row"><span>${ic('cake', 15)} 생일</span><span class="bday"><select class="input" id="mBM" aria-label="생일 월"><option value="">월</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${+d.bm === i + 1 ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select>
+            <select class="input" id="mBD" aria-label="생일 일"><option value="">일</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${+d.bd === i + 1 ? 'selected' : ''}>${i + 1}일</option>`).join('')}</select></span></label>
+          <label class="md-row"><span>${ic('pin', 15)} 사는 곳</span><input class="input" id="mLoc" maxlength="30" value="${esc(d.loc)}" placeholder="예) 서울"></label>
+          <label class="md-row"><span>${ic('briefcase', 15)} 하는 일</span><input class="input" id="mJob" maxlength="30" value="${esc(d.job)}" placeholder="예) 대학생, 디자이너"></label>
+          <label class="md-row"><span>${ic('link', 15)} 링크</span><input class="input" id="mLink" maxlength="200" inputmode="url" value="${esc(d.link)}" placeholder="https://"></label>
+        </div>
+        <small class="hint">생일은 월·일만 받아요. 정원 친구 모두에게 보여요 (멀티프로필을 보여 주는 친구에게는 숨겨요)</small></div>
+      <div class="set-row me-priv"><div><b>${ic('lock', 16)} 비공개 계정</b><small>켜면 내가 수락한 팔로워만 내 게시물과 숏폼을 볼 수 있어요. 이름·소개·팔로워 수는 그대로 보여요</small></div>
+        <label class="switch"><input type="checkbox" id="mPriv" ${d.priv ? 'checked' : ''} aria-label="비공개 계정"><i></i></label></div>
       <div class="field"><span class="label">${ic('smile', 16)} 상태 메시지</span>${(() => { const m = moodOf(p);
           return `<button type="button" class="edit-tile" id="mMood"><span class="et-ic">${ic(m?.mood_icon || 'smile', 18)}</span><span class="et-txt"><b>${m ? esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '') : '기분과 한마디 남기기'}</b><small>${m ? (m.mood_until ? `${new Date(m.mood_until).getMonth() + 1}/${new Date(m.mood_until).getDate()} ${clock(m.mood_until)}까지 보여요` : '지울 때까지 보여요') : '친구 목록과 대화방에 보여요'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button>`; })()}</div>
       <div class="field"><span class="label">${ic('music', 16)} 취향 카드</span>
@@ -3131,7 +3957,10 @@ function openMe(draft = null) {
         <button class="btn">${ic('check', 16)} 저장</button>
       </div>
     </form>`);
-  const keep = () => { d.name = $('#mName', body).value; d.bio = $('#mBio', body).value; };
+  const keep = () => {
+    d.name = $('#mName', body).value; d.bio = $('#mBio', body).value;
+    d.bm = $('#mBM', body).value; d.bd = $('#mBD', body).value; d.loc = $('#mLoc', body).value; d.job = $('#mJob', body).value; d.link = $('#mLink', body).value; d.priv = $('#mPriv', body).checked;
+  };
   const setPhoto = async url => {
     const old = S.profile.avatar_url;
     S.profile = await api.updateProfile({ avatar_url: url });
@@ -3173,8 +4002,19 @@ function openMe(draft = null) {
   $$('[data-mp]', body).forEach(b => b.addEventListener('click', () => openMultiEditor(S.multi.profiles.find(m => m.id === b.dataset.mp) || null)));
   $('#meForm', body).addEventListener('submit', async e => {
     e.preventDefault(); keep();
+    const err = m => { $('#mErr', body).textContent = m; };
+    if (!d.bm !== !d.bd) return err('생일은 월과 일을 모두 골라 주세요');
+    if (d.bm && d.bd && new Date(2024, d.bm - 1, d.bd).getDate() !== +d.bd) return err('없는 날짜예요');
+    let link = d.link.trim();
+    if (link && !/^https?:\/\//i.test(link)) link = 'https://' + link;
+    if (link && !safeLink(link)) return err('링크 주소를 확인해 주세요');
+    if (link) link = safeLink(link);
+    const turnOff = S.profile.is_private && !d.priv, waiting = incomingReqs().length;
+    if (turnOff && waiting && !(await ask({ title: '비공개 계정을 끌까요?', text: `기다리는 팔로우 요청 ${waiting}개는 모두 수락돼요.`, icon: 'lock', ok: '끄기' }))) return;
     try {
-      S.profile = await api.updateProfile({ display_name: d.name.trim(), bio: d.bio.trim() || null, cover: d.cover });
+      S.profile = await api.updateProfile({ display_name: d.name.trim(), bio: d.bio.trim() || null, cover: d.cover,
+        birthday: d.bm && d.bd ? `${pad2(d.bm)}-${pad2(d.bd)}` : null, location: d.loc.trim() || null, job: d.job.trim() || null, link: link || null, is_private: d.priv });
+      if (turnOff) { reloadReqs(); reloadSocial(); }
       S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile }); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
@@ -3252,6 +4092,7 @@ function openMultiEditor(mp) {
   draw();
 }
 $('#meBtn').addEventListener('click', openMe);
+$('#bellBtn').addEventListener('click', () => S.started && openNotifs());
 
 /* ================= 실시간 ================= */
 async function goLive() {
@@ -3375,12 +4216,9 @@ async function goLive() {
       if (S.social.follows.some(x => x.follower === f.follower && x.followee === f.followee)) return;
       S.social.follows.push(f);
       if (!S.people.has(f.follower)) refreshPeople();
-      const n = person(f.follower).display_name;
-      chime();
-      toast(`<b>${esc(n)}</b>님이 나를 팔로우했어요${iFollow(f.follower) ? '' : '<br><small>눌러서 맞팔로우하기</small>'}`, 'userPlus', () => { if (!iFollow(f.follower)) toggleFollow(f.follower); else setTab('friends'); });
-      notify('새 팔로워', `${n}님이 나를 팔로우했어요`, { t: 'tab', tab: 'friends' }, 'follow');
-      refreshFriends();
+      refreshFriends(); syncFollowBtns();
     },
+    notification: onNotification,
     guestbook(g) {
       if (isBlocked(g.author) || S.gb.some(x => x.id === g.id)) return;
       S.gb.unshift(g);
@@ -3445,7 +4283,8 @@ async function start() {
       if (S.chat.msgs.some(expired)) drawMsgs(); else refreshTicks();
     }, 15000);
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
-    reloadSocial();
+    reloadSocial(); reloadReqs();
+    api.notifications().then(n => { S.notifs = n; renderBadges(); }).catch(() => {});
     api.guestbook(S.me.id).then(g => { S.gb = g; if (S.tab === 'garden' && !S.editing) renderGarden(); }).catch(() => {});
     api.invitedCount().then(n => { S.invited = n; }).catch(() => {});
     useStoredInvite();
@@ -3462,10 +4301,12 @@ async function start() {
     setInterval(() => { const ph = phaseOf(S.settings); if (ph !== lastPhase && S.tab === 'garden' && !S.editing) { lastPhase = ph; renderGarden(); } }, 60 * 1000);
     setTab(location.hash.slice(1) || 'garden', false);
     renderSidebar();
+    { const u = new URL(location.href), pid = u.searchParams.get('post');
+      if (pid) { u.searchParams.delete('post'); history.replaceState(null, '', u.pathname + u.search + u.hash); setTimeout(() => openPost(pid), 600); } }
     goLive().catch(e => console.warn('realtime', e));
     if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
-    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); } }, 5 * 60 * 1000);
+    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); reloadReqs(); } }, 5 * 60 * 1000);
     setInterval(() => { refreshSeen(); refreshMood(); }, 30 * 1000); // '3분 전' 같은 글자와 상태 메시지 기한을 계속 맞춘다
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);

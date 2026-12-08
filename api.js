@@ -161,13 +161,58 @@ export async function createSupabaseApi() {
     async dmTimers() { return ok(await sb.from('mg_dm_timers').select('a,b,ttl,set_by')).map(r => ({ partner: r.a === me.id ? r.b : r.a, ttl: r.ttl, set_by: r.set_by })); },
     async setDmTimer(partner, ttl) { ok(await sb.rpc('mg_dm_timer_set', { p_partner: partner, p_ttl: ttl })); },
     async cleanTrash() {
-      const rows = ok(await sb.from('mg_file_trash').select('path').limit(500));
+      const rows = ok(await sb.from('mg_file_trash').select('path,bucket').limit(500));
       if (!rows.length) return 0;
-      const mine = rows.map(r => r.path).filter(p => p.startsWith(me.id + '/'));
-      if (mine.length) ok(await sb.storage.from('mg-chat').remove(mine));
+      for (const b of ['mg-chat', 'mg-posts']) {
+        const mine = rows.filter(r => (r.bucket || 'mg-chat') === b && r.path.startsWith(me.id + '/')).map(r => r.path);
+        if (mine.length) ok(await sb.storage.from(b).remove(mine));
+      }
       ok(await sb.from('mg_file_trash').delete().in('path', rows.map(r => r.path)));
       return rows.length;
     },
+    // 게시물 · 숏폼 (볼 수 있는 글만 서버가 골라 준다)
+    async feed({ mode = 'all', before = null, author = null, tag = null, limit = 18 } = {}) {
+      return ok(await sb.rpc('mg_feed', { p_mode: mode, p_before: before, p_author: author, p_tag: tag, p_limit: limit }));
+    },
+    async post(id) { return ok(await sb.rpc('mg_post_one', { p_id: id }))?.[0] || null; },
+    async postCounts(id) { return ok(await sb.rpc('mg_post_counts', { p_id: id })) || { posts: 0, shorts: 0 }; },
+    async uploadPostFile(blob, ext) {
+      const path = `${me.id}/${rand()}.${ext}`;
+      ok(await sb.storage.from('mg-posts').upload(path, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false }));
+      return path;
+    },
+    async removePostFiles(paths) { const mine = paths.filter(p => p?.startsWith(me.id + '/')); if (mine.length) await sb.storage.from('mg-posts').remove(mine); },
+    async postUrls(paths) {
+      const data = ok(await sb.storage.from('mg-posts').createSignedUrls(paths, 3600));
+      return Object.fromEntries(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+    },
+    async createPost(p) {
+      return ok(await sb.from('mg_posts').insert({ kind: p.kind, body: p.body || '', media: p.media || [], poster: p.poster || null, duration: p.duration || null, visibility: p.visibility })
+        .select('id').single()).id;
+    },
+    async editPost(id, patch) { ok(await sb.from('mg_posts').update(patch).eq('id', id)); },
+    async deletePost(id) { ok(await sb.from('mg_posts').delete().eq('id', id)); await this.cleanTrash().catch(() => {}); },
+    async like(id, on) { ok(on ? await sb.from('mg_post_likes').insert({ post_id: id }) : await sb.from('mg_post_likes').delete().eq('post_id', id).eq('user_id', me.id)); },
+    async save(id, on) { ok(on ? await sb.from('mg_post_saves').insert({ post_id: id }) : await sb.from('mg_post_saves').delete().eq('post_id', id).eq('user_id', me.id)); },
+    async likers(id) { return ok(await sb.from('mg_post_likes').select('user_id,created_at').eq('post_id', id).order('created_at', { ascending: false }).limit(300)); },
+    async comments(id) { return ok(await sb.from('mg_post_comments').select('id,post_id,author,parent_id,body,created_at').eq('post_id', id).order('created_at').limit(500)); },
+    async comment(postId, body, parent = null) {
+      return ok(await sb.from('mg_post_comments').insert({ post_id: postId, body, parent_id: parent }).select('id,post_id,author,parent_id,body,created_at').single());
+    },
+    async deleteComment(id) { ok(await sb.from('mg_post_comments').delete().eq('id', id)); },
+    // 비공개 계정 팔로우 요청
+    async followRequests() { return ok(await sb.from('mg_follow_requests').select('requester,target,created_at')); },
+    async requestFollow(id) { ok(await sb.from('mg_follow_requests').insert({ target: id })); },
+    async cancelRequest(id) { ok(await sb.from('mg_follow_requests').delete().eq('requester', me.id).eq('target', id)); },
+    async acceptRequest(id) { ok(await sb.rpc('mg_follow_accept', { p_requester: id })); },
+    async declineRequest(id) { ok(await sb.from('mg_follow_requests').delete().eq('requester', id).eq('target', me.id)); },
+    // 알림함
+    async notifications() {
+      return ok(await sb.from('mg_notifications').select('id,actor,kind,post_id,comment_id,created_at,read_at,comment:mg_post_comments(body)')
+        .eq('user_id', me.id).order('created_at', { ascending: false }).limit(100));
+    },
+    async readNotifications() { ok(await sb.from('mg_notifications').update({ read_at: new Date().toISOString() }).eq('user_id', me.id).is('read_at', null)); },
+    async deleteNotification(id) { ok(await sb.from('mg_notifications').delete().eq('id', id)); },
     // 단톡방
     async groups() { return ok(await sb.rpc('mg_groups_list')); },
     async groupMembers(g) { return ok(await sb.from('mg_group_members').select('user_id,joined_at,last_read_at').eq('group_id', g)); },
@@ -215,7 +260,14 @@ export async function createSupabaseApi() {
     async markMessagesRead(partner) { return ok(await sb.rpc('mg_mark_messages_read', { p_partner: partner })); },
     async deleteMessage(id) { ok(await sb.from('mg_messages').delete().eq('id', id)); },
     async leave() {
-      // 올린 프로필 사진 파일부터 지운다
+      // 올린 프로필 사진·게시물 파일부터 지운다
+      try {
+        for (let i = 0; i < 20; i++) {
+          const files = ok(await sb.storage.from('mg-posts').list(me.id, { limit: 1000 }));
+          if (!files.length) break;
+          await sb.storage.from('mg-posts').remove(files.map(f => `${me.id}/${f.name}`));
+        }
+      } catch { /* 파일이 없거나 이미 지워짐 */ }
       try {
         const files = ok(await sb.storage.from('mg-avatars').list(me.id, { limit: 100 }));
         if (files.length) await sb.storage.from('mg-avatars').remove(files.map(f => `${me.id}/${f.name}`));
@@ -251,6 +303,7 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_pokes', filter: `to_id=eq.${me.id}` }, p => h.poke?.({ from: p.new.from_id }))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_follows', filter: `followee=eq.${me.id}` }, p => h.follow?.(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_guestbook', filter: `owner=eq.${me.id}` }, p => h.guestbook?.(p.new))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_notifications', filter: `user_id=eq.${me.id}` }, p => h.notification?.(p.new))
         .subscribe();
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
@@ -297,8 +350,11 @@ export function createDemoApi() {
     { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', cover: 'blossom', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중', fav_song: '성시경 - 눈의 꽃', hobbies: ['산책', '뜨개질', '보드게임', '베이킹'], tastes: { food: '떡볶이', drink: '핫초코', season: '겨울', color: '라벤더', mbti: 'ENFP', movie: '러브레터' } },
     { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active', mood_icon: 'book', mood_text: null, fav_song: 'Wham! - Last Christmas', hobbies: ['축구', '게임'], tastes: { food: '치킨', season: '여름' } },
     { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active', avatar_url: 'mg:bunny:mint', hobbies: ['식물 키우기', '사진'], tastes: { place: '식물원', color: '연두' } },
-    { id: 'u4', display_name: '지우', bio: '', status: 'active' },
-  ].map(p => ({ avatar_url: null, cover: null, last_seen_at: t(3), created_at: t(9000), fav_song: null, hobbies: [], tastes: {}, ...p }));
+    { id: 'u4', display_name: '지우', bio: '', status: 'active', is_private: true },
+    { id: 'u5', display_name: '민준', bio: '사진 찍는 걸 좋아해요', status: 'active', avatar_url: 'mg:fox:butter', location: '부산', created_at: t(200) },
+  ].map(p => ({ avatar_url: null, cover: null, last_seen_at: t(3), created_at: t(9000), fav_song: null, hobbies: [], tastes: {}, is_private: false, birthday: null, location: null, job: null, link: null, ...p }));
+  Object.assign(people[0], { birthday: '12-24', location: '서울', job: '대학생', link: 'https://example.com' });
+  Object.assign(people[1], { birthday: '01-15', location: '제주', job: '디자이너' });
   // 데모용 손글씨: 하트와 물결
   const heartPts = []; for (let a = 0; a <= Math.PI * 2 + .01; a += .12) { const x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a); heartPts.push(Math.round(300 + x * 6), Math.round(170 - y * 6)); }
   const wave = []; for (let x = 120; x <= 480; x += 12) wave.push(x, Math.round(320 + Math.sin(x / 22) * 12));
@@ -378,6 +434,49 @@ export function createDemoApi() {
     { id: 'g3', owner: 'u1', author: 'u3', body: '서윤아 내일 귤 들고 갈게', created_at: t(900) },
   ];
   let id = 100;
+  // 데모: 게시물 · 숏폼 · 댓글 · 알림 (사진은 그 자리에서 그린 그림)
+  const art = (a, b, shape) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 ${shape === 'tall' ? 700 : 400}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/>`
+    + (shape === 'snow' ? '<circle cx="200" cy="270" r="80" fill="#fff"/><circle cx="200" cy="160" r="55" fill="#fff"/><circle cx="182" cy="150" r="6" fill="#3b3350"/><circle cx="218" cy="150" r="6" fill="#3b3350"/><path d="M200 165l26 7-26 7z" fill="#f29a4a"/>'
+      : shape === 'tree' ? '<path d="M200 70l90 150h-50l70 110H110l70-110h-50z" fill="#4fae86"/><rect x="185" y="330" width="30" height="40" fill="#b0866a"/><circle cx="200" cy="70" r="14" fill="#f4c27a"/>'
+      : shape === 'cake' ? '<rect x="110" y="200" width="180" height="110" rx="16" fill="#fff"/><rect x="110" y="240" width="180" height="18" fill="#f5a3c2"/><rect x="195" y="150" width="10" height="50" fill="#f4c27a"/><circle cx="200" cy="140" r="9" fill="#f29a4a"/>'
+      : shape === 'tall' ? '<circle cx="200" cy="300" r="120" fill="#fff" opacity=".85"/><circle cx="160" cy="280" r="10" fill="#3b3350"/><circle cx="240" cy="280" r="10" fill="#3b3350"/><path d="M175 330q25 22 50 0" stroke="#3b3350" stroke-width="8" fill="none" stroke-linecap="round"/>'
+      : '<circle cx="120" cy="120" r="40" fill="#fff" opacity=".7"/><circle cx="290" cy="260" r="70" fill="#fff" opacity=".5"/>') + '</svg>');
+  const files = {
+    'demo/p1a.webp': art('#bfe3ff', '#e8f2ff', 'snow'), 'demo/p1b.webp': art('#c8f0dc', '#f2fff7', 'tree'), 'demo/p1c.webp': art('#ffe0ec', '#fff5f8', 'cake'),
+    'demo/p2a.webp': art('#ffe3c2', '#fff3e0', 'sky'), 'demo/p4a.webp': art('#e3dcff', '#f6f3ff', 'tree'), 'demo/p5a.webp': art('#d6ecff', '#f2f8ff', 'sky'),
+    'demo/s1p.webp': art('#9fc8ff', '#e3dcff', 'tall'), 'demo/s2p.webp': art('#ffc3d6', '#ffe9c7', 'tall'), 'demo/s3p.webp': art('#b4ead0', '#e2f6ff', 'tall'),
+  };
+  let posts = [
+    { id: 'p1', author: 'u1', kind: 'post', body: '첫눈 온 날 만든 눈사람 ⛄\n#첫눈 #겨울 #눈사람', media: ['demo/p1a.webp', 'demo/p1b.webp', 'demo/p1c.webp'], visibility: 'all', created_at: t(25) },
+    { id: 's1', author: 'u3', kind: 'short', body: '눈 오는 식물원 산책 #겨울', media: ['demo/s1.mp4'], poster: 'demo/s1p.webp', duration: 14, visibility: 'all', created_at: t(60) },
+    { id: 'p2', author: 'u2', kind: 'post', body: '시험 끝!! 오늘은 푹 잔다 😴', media: ['demo/p2a.webp'], visibility: 'followers', created_at: t(180) },
+    { id: 'p3', author: 'u1', kind: 'post', body: '친한 친구들한테만 ✨ 다음 주에 다 같이 귤 따러 갈 사람?', media: [], visibility: 'close', created_at: t(240) },
+    { id: 's2', author: 'u1', kind: 'short', body: '케이크 만들기 1분 요약 #베이킹', media: ['demo/s2.mp4'], poster: 'demo/s2p.webp', duration: 42, visibility: 'all', created_at: t(400) },
+    { id: 'p4', author: 'me', kind: 'post', body: '올해 정원 꾸미기 완성 🌷 #정원 #겨울', media: ['demo/p4a.webp'], visibility: 'all', created_at: t(700) },
+    { id: 'p5', author: 'u5', kind: 'post', body: '부산 바다 노을. 다들 오늘 하루도 수고했어요', media: ['demo/p5a.webp'], visibility: 'all', created_at: t(900) },
+    { id: 's3', author: 'u5', kind: 'short', body: '광안리 산책 #바다', media: ['demo/s3.mp4'], poster: 'demo/s3p.webp', duration: 25, visibility: 'all', created_at: t(1300) },
+    { id: 'p6', author: 'u4', kind: 'post', body: '비공개 계정 글', media: [], visibility: 'all', created_at: t(100) },
+  ].map(p => ({ poster: null, duration: null, edited_at: null, ...p, tags: [...new Set([...p.body.matchAll(/#([0-9A-Za-z가-힣_]{1,30})/g)].map(m => m[1].toLowerCase()))] }));
+  let likes = [['p1', 'u3'], ['p1', 'u2'], ['p1', 'me'], ['s1', 'u1'], ['p4', 'u1'], ['p4', 'u3'], ['p5', 'u1'], ['s2', 'u3']].map(([post_id, user_id]) => ({ post_id, user_id, created_at: t(20) }));
+  let saves = [{ post_id: 's1', user_id: 'me', created_at: t(50) }];
+  let comments = [
+    { id: 'c1', post_id: 'p1', author: 'u3', parent_id: null, body: '눈사람 너무 귀여워!!', created_at: t(22) },
+    { id: 'c2', post_id: 'p1', author: 'u1', parent_id: 'c1', body: '그치 ㅎㅎ 코는 당근이야', created_at: t(20) },
+    { id: 'c3', post_id: 'p4', author: 'u1', parent_id: null, body: '정원 예쁘다 🌷', created_at: t(600) },
+  ];
+  let freqs = [{ requester: 'u5', target: 'me', created_at: t(15) }];
+  let notifs = [
+    { id: 'n1', actor: 'u5', kind: 'follow_request', post_id: null, comment_id: null, created_at: t(15), read_at: null },
+    { id: 'n2', actor: 'u1', kind: 'comment', post_id: 'p4', comment_id: 'c3', created_at: t(600), read_at: null, comment: { body: '정원 예쁘다 🌷' } },
+    { id: 'n3', actor: 'u3', kind: 'like', post_id: 'p4', comment_id: null, created_at: t(650), read_at: t(600) },
+    { id: 'n4', actor: 'u2', kind: 'follow', post_id: null, comment_id: null, created_at: t(4400), read_at: t(4000) },
+  ];
+  const isFollowing = (a, b) => follows.some(f => f.follower === a && f.followee === b);
+  const canSee = p => p.author === 'me' || (!isBlocked(p.author) && (p.visibility === 'close' ? (p.author === 'u1')
+    : (p.visibility === 'followers' || people.find(x => x.id === p.author)?.is_private) ? isFollowing('me', p.author) : true));
+  const full = p => ({ ...p, likes: likes.filter(l => l.post_id === p.id && !isBlocked(l.user_id)).length, comments: comments.filter(c => c.post_id === p.id && !isBlocked(c.author)).length,
+    liked: likes.some(l => l.post_id === p.id && l.user_id === 'me'), saved: saves.some(x => x.post_id === p.id && x.user_id === 'me') });
+  const pushNotif = n => { const x = { id: 'n' + id++, post_id: null, comment_id: null, created_at: new Date().toISOString(), read_at: null, user_id: 'me', ...n }; notifs.unshift(x); h.notification?.(x); };
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
     demo: true,
@@ -460,9 +559,10 @@ export function createDemoApi() {
     async social() { return wait({ follows: follows.map(f => ({ ...f })), close: close.slice() }); },
     async follow(x) {
       if (isBlocked(x)) throw new Error('new row violates row-level security policy');
+      if (people.find(p => p.id === x)?.is_private) throw new Error('new row violates row-level security policy');
       if (!follows.some(f => f.follower === 'me' && f.followee === x)) follows.push({ follower: 'me', followee: x, created_at: new Date().toISOString() });
-      // 데모: 지우는 팔로우하면 곧 맞팔로우해 준다
-      if (x === 'u4') setTimeout(() => { if (!follows.some(f => f.follower === 'u4' && f.followee === 'me')) { const f = { follower: 'u4', followee: 'me', created_at: new Date().toISOString() }; follows.push(f); h.follow?.(f); } }, 2500);
+      // 데모: 민준은 팔로우하면 곧 맞팔로우해 준다
+      if (x === 'u5') setTimeout(() => { if (!follows.some(f => f.follower === 'u5' && f.followee === 'me')) { const f = { follower: 'u5', followee: 'me', created_at: new Date().toISOString() }; follows.push(f); h.follow?.(f); pushNotif({ actor: 'u5', kind: 'follow' }); } }, 2500);
       return wait(null, 150);
     },
     async unfollow(x) { follows = follows.filter(f => !(f.follower === 'me' && f.followee === x)); return wait(null, 150); },
@@ -525,6 +625,75 @@ export function createDemoApi() {
       timers.set(p, ttl); setTimeout(() => h.dmTimer?.({ partner: p, ttl, set_by: 'me' }), 30);
     },
     async cleanTrash() { return 0; },
+    async feed({ mode = 'all', before = null, author = null, tag = null, limit = 18 } = {}) {
+      let l = posts.filter(canSee).filter(p => (!before || p.created_at < before) && (!author || p.author === author));
+      if (mode === 'following') l = l.filter(p => p.author === 'me' || isFollowing('me', p.author));
+      else if (mode === 'shorts') l = l.filter(p => p.kind === 'short');
+      else if (mode === 'posts') l = l.filter(p => p.kind === 'post');
+      else if (mode === 'tag') l = l.filter(p => p.tags.includes(String(tag).toLowerCase()));
+      else if (mode === 'saved') l = l.filter(p => saves.some(x => x.post_id === p.id && x.user_id === 'me'));
+      return wait(l.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit).map(full), 200);
+    },
+    async post(pid) { const p = posts.find(x => x.id === pid); return wait(p && canSee(p) ? full(p) : null); },
+    async postCounts(u) { return { posts: posts.filter(p => p.author === u && p.kind === 'post').length, shorts: posts.filter(p => p.author === u && p.kind === 'short').length }; },
+    async uploadPostFile(blob, ext) { const path = `me/${Date.now().toString(36)}${id++}.${ext}`; files[path] = URL.createObjectURL(blob); return wait(path, 250); },
+    async removePostFiles() {},
+    async postUrls(paths) { return Object.fromEntries(paths.filter(p => files[p]).map(p => [p, files[p]])); },
+    async createPost(p) {
+      if (posts.filter(x => x.author === 'me' && Date.now() - new Date(x.created_at) < 864e5).length >= 30) throw new Error('오늘은 게시물을 더 올릴 수 없어요');
+      const x = { id: 'p' + id++, author: 'me', kind: p.kind, body: (p.body || '').trim(), media: p.media || [], poster: p.poster || null, duration: p.duration || null, visibility: p.visibility, created_at: new Date().toISOString(), edited_at: null };
+      x.tags = [...new Set([...x.body.matchAll(/#([0-9A-Za-z가-힣_]{1,30})/g)].map(m => m[1].toLowerCase()))];
+      posts.push(x);
+      // 데모: 잠시 뒤 서윤이 좋아요, 하린이 댓글
+      setTimeout(() => { likes.push({ post_id: x.id, user_id: 'u1', created_at: new Date().toISOString() }); pushNotif({ actor: 'u1', kind: 'like', post_id: x.id }); }, 3000);
+      setTimeout(() => { const c = { id: 'c' + id++, post_id: x.id, author: 'u3', parent_id: null, body: '우와 멋지다!', created_at: new Date().toISOString() }; comments.push(c); pushNotif({ actor: 'u3', kind: 'comment', post_id: x.id, comment_id: c.id, comment: { body: c.body } }); }, 6000);
+      return wait(x.id, 300);
+    },
+    async editPost(pid, patch) {
+      const p = posts.find(x => x.id === pid && x.author === 'me'); if (!p) throw new Error('고칠 수 없는 글이에요');
+      if (patch.body !== undefined && patch.body !== p.body) { p.body = patch.body.trim(); p.edited_at = new Date().toISOString(); p.tags = [...new Set([...p.body.matchAll(/#([0-9A-Za-z가-힣_]{1,30})/g)].map(m => m[1].toLowerCase()))]; }
+      if (patch.visibility) p.visibility = patch.visibility;
+    },
+    async deletePost(pid) { posts = posts.filter(p => !(p.id === pid && p.author === 'me')); notifs = notifs.filter(n => n.post_id !== pid); },
+    async like(pid, on) { likes = likes.filter(l => !(l.post_id === pid && l.user_id === 'me')); if (on) likes.push({ post_id: pid, user_id: 'me', created_at: new Date().toISOString() }); },
+    async save(pid, on) { saves = saves.filter(l => !(l.post_id === pid && l.user_id === 'me')); if (on) saves.push({ post_id: pid, user_id: 'me', created_at: new Date().toISOString() }); },
+    async likers(pid) { return wait(likes.filter(l => l.post_id === pid && !isBlocked(l.user_id)).map(l => ({ user_id: l.user_id, created_at: l.created_at }))); },
+    async comments(pid) { return wait(comments.filter(c => c.post_id === pid && !isBlocked(c.author)).map(c => ({ ...c })), 150); },
+    async comment(pid, body, parent = null) {
+      const c = { id: 'c' + id++, post_id: pid, author: 'me', parent_id: parent, body: body.trim(), created_at: new Date().toISOString() };
+      comments.push(c);
+      if (parent) setTimeout(() => { const r = { id: 'c' + id++, post_id: pid, author: comments.find(x => x.id === parent)?.author === 'me' ? 'u1' : (comments.find(x => x.id === parent)?.author || 'u1'), parent_id: parent, body: '고마워 ☺', created_at: new Date().toISOString() }; if (r.author !== 'me') comments.push(r); }, 4000);
+      return wait({ ...c });
+    },
+    async deleteComment(cid) {
+      const c = comments.find(x => x.id === cid); const p = c && posts.find(x => x.id === c.post_id);
+      if (!c || (c.author !== 'me' && p?.author !== 'me')) throw new Error('지울 수 없는 댓글이에요');
+      comments = comments.filter(x => x.id !== cid && x.parent_id !== cid);
+    },
+    async followRequests() { return wait(freqs.map(r => ({ ...r }))); },
+    async requestFollow(x) {
+      if (!freqs.some(r => r.requester === 'me' && r.target === x)) freqs.push({ requester: 'me', target: x, created_at: new Date().toISOString() });
+      // 데모: 지우가 3초 뒤 요청을 수락
+      setTimeout(() => {
+        if (!freqs.some(r => r.requester === 'me' && r.target === x)) return;
+        freqs = freqs.filter(r => !(r.requester === 'me' && r.target === x));
+        follows.push({ follower: 'me', followee: x, created_at: new Date().toISOString() });
+        pushNotif({ actor: x, kind: 'follow_accept' });
+      }, 3000);
+      return wait(null, 150);
+    },
+    async cancelRequest(x) { freqs = freqs.filter(r => !(r.requester === 'me' && r.target === x)); },
+    async acceptRequest(x) {
+      if (!freqs.some(r => r.requester === x && r.target === 'me')) throw new Error('이미 처리된 요청이에요');
+      freqs = freqs.filter(r => !(r.requester === x && r.target === 'me'));
+      notifs = notifs.filter(n => !(n.actor === x && n.kind === 'follow_request'));
+      follows.push({ follower: x, followee: 'me', created_at: new Date().toISOString() });
+      return wait(null, 150);
+    },
+    async declineRequest(x) { freqs = freqs.filter(r => !(r.requester === x && r.target === 'me')); notifs = notifs.filter(n => !(n.actor === x && n.kind === 'follow_request')); },
+    async notifications() { return wait(notifs.filter(n => !isBlocked(n.actor)).map(n => ({ ...n }))); },
+    async readNotifications() { notifs.forEach(n => { n.read_at ||= new Date().toISOString(); }); },
+    async deleteNotification(nid) { notifs = notifs.filter(n => n.id !== nid); },
     async sendMessage(to, body, extra) {
       if (isBlocked(to)) throw new Error('new row violates row-level security policy');
       const m = vanish({ id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', created_at: new Date().toISOString(), read_at: null, ...extra });
