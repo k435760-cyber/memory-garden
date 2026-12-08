@@ -223,7 +223,7 @@ function openMood() {
   const cur = moodOf(S.profile);
   let icon = cur?.mood_icon || null, dur = 'day';
   const body = openModal(`
-    <h2>${ic('sparkle', 22)} 상태 메시지</h2>
+    <h2>${ic('smile', 22)} 상태 메시지</h2>
     <p class="note" style="margin:0 0 12px">친구 목록과 대화 화면에 보여요. 정원의 모든 친구가 볼 수 있어요.</p>
     <div class="chips mood-icons">${MOODS.map(([k, n]) => `<button type="button" class="chip ${icon === k ? 'on' : ''}" data-mi="${k}" aria-pressed="${icon === k}">${ic(k, 16)} ${n}</button>`).join('')}</div>
     <div class="field" style="margin-top:14px"><label for="moodText">한마디 <small style="font-weight:400;color:var(--ink-faint)">(골라도 되고 안 써도 돼요)</small></label>
@@ -746,8 +746,8 @@ function renderSidebar() {
   sb.innerHTML = `
     <div class="sb-me">${avatar(me)}<div><b>${esc(me.display_name)}</b><small>${mine ? `${ic('heart', 12, '#f0739a')} ${esc(person(partnerOf(mine)).display_name)}님과 커플` : esc(me.bio || '나의 겨울 정원')}</small></div></div>
     ${(() => { const m = moodOf(S.profile);
-      return m ? `<button type="button" class="sb-mood on" id="sbMood" title="상태 메시지 바꾸기"><span class="sbm-ic">${ic(m.mood_icon || 'sparkle', 14)}</span><span class="sbm-txt">${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span><span class="sbm-pen">${ic('pen', 13)}</span></button>`
-        : `<button type="button" class="sb-mood" id="sbMood"><span class="sbm-ic">${ic('sparkle', 14)}</span><span class="sbm-txt">상태 메시지 남기기</span></button>`; })()}
+      return m ? `<button type="button" class="sb-mood on" id="sbMood" title="상태 메시지 바꾸기"><span class="sbm-ic">${ic(m.mood_icon || 'smile', 14)}</span><span class="sbm-txt">${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span><span class="sbm-pen">${ic('pen', 13)}</span></button>`
+        : `<button type="button" class="sb-mood" id="sbMood"><span class="sbm-ic">${ic('smile', 14)}</span><span class="sbm-txt">상태 메시지 남기기</span></button>`; })()}
     <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
     ${countdownMini()}`;
   $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
@@ -3114,8 +3114,8 @@ function openMe(draft = null) {
           <button type="button" class="cv auto ${d.cover ? '' : 'on'}" data-cover="" role="radio" aria-checked="${!d.cover}" title="자동"><span style="${coverCSS({ id: p.id })}"></span><small>자동</small></button>
           ${Object.entries(COVERS).map(([k, [n]]) => `<button type="button" class="cv ${d.cover === k ? 'on' : ''}" data-cover="${k}" role="radio" aria-checked="${d.cover === k}" title="${n}"><span style="${coverCSS({ cover: k })}"></span><small>${n}</small></button>`).join('')}
         </div></div>
-      <div class="field"><span class="label">${ic('sparkle', 16)} 상태 메시지</span>${(() => { const m = moodOf(p);
-          return `<button type="button" class="edit-tile" id="mMood"><span class="et-ic">${ic(m?.mood_icon || 'sparkle', 18)}</span><span class="et-txt"><b>${m ? esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '') : '기분과 한마디 남기기'}</b><small>${m ? (m.mood_until ? `${new Date(m.mood_until).getMonth() + 1}/${new Date(m.mood_until).getDate()} ${clock(m.mood_until)}까지 보여요` : '지울 때까지 보여요') : '친구 목록과 대화방에 보여요'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button>`; })()}</div>
+      <div class="field"><span class="label">${ic('smile', 16)} 상태 메시지</span>${(() => { const m = moodOf(p);
+          return `<button type="button" class="edit-tile" id="mMood"><span class="et-ic">${ic(m?.mood_icon || 'smile', 18)}</span><span class="et-txt"><b>${m ? esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '') : '기분과 한마디 남기기'}</b><small>${m ? (m.mood_until ? `${new Date(m.mood_until).getMonth() + 1}/${new Date(m.mood_until).getDate()} ${clock(m.mood_until)}까지 보여요` : '지울 때까지 보여요') : '친구 목록과 대화방에 보여요'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button>`; })()}</div>
       <div class="field"><span class="label">${ic('music', 16)} 취향 카드</span>
         <button type="button" class="edit-tile" id="mTaste"><span class="et-ic pink">${ic('music', 18)}</span><span class="et-txt"><b>${tasteSummary(p) ? esc(tasteSummary(p)) : '취향 카드 채우기'}</b><small>${tasteSummary(p) ? '눌러서 고치기' : '좋아하는 노래 · 취미 · 취향'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button></div>
       <div class="field"><span class="label">${ic('idcard', 16)} 내 ID <small style="font-weight:400;color:var(--ink-faint)">친구가 이 ID로 나를 찾을 수 있어요</small></span>
