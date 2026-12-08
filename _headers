@@ -1,0 +1,8 @@
+# Cloudflare Pages·Netlify 에 이 폴더를 그대로 올릴 때 붙는 보안 헤더
+# (GitHub Pages 는 헤더를 바꿀 수 없어 이 파일을 쓰지 않고, 페이지 안의 보안 정책(CSP)과 iframe 막기로 대신한다)
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()

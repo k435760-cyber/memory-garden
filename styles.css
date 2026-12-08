@@ -612,7 +612,7 @@ html.dark .edit-tile .et-ic.pink { background: #4b3050; color: #ffb3c9; }
 /* ---------- Modal ---------- */
 .modal { border: 0; padding: 0; background: transparent; width: min(640px, calc(100% - 24px)); max-height: calc(100vh - 40px); }
 .modal::backdrop { background: rgba(60, 66, 110, .35); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-.modal[open] { animation: mpop .3s cubic-bezier(.3,1.4,.5,1); }
+.modal[open] > .modal-inner { animation: mpop .3s cubic-bezier(.3,1.4,.5,1); }
 .modal.wide { width: min(860px, calc(100% - 24px)); }
 @keyframes mpop { from { transform: translateY(16px) scale(.97); opacity: 0; } }
 .modal-inner { position: relative; background: #fdfcff; border-radius: 26px; padding: 26px 24px 22px; max-height: calc(100vh - 40px); overflow-y: auto; box-shadow: 0 20px 60px rgba(60,66,130,.3); }
@@ -728,9 +728,11 @@ html.dark .edit-tile .et-ic.pink { background: #4b3050; color: #ffb3c9; }
 .privacy-page { position: relative; z-index: 1; width: min(860px, calc(100% - 24px)); margin: 24px auto; padding: 28px 26px; }
 
 /* ---------- Toast / FX ---------- */
-.toasts { position: fixed; z-index: 50; right: 16px; top: 76px; display: grid; gap: 8px; width: min(340px, calc(100% - 32px)); }
-.toast { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 18px; background: rgba(255,255,255,.96); box-shadow: var(--shadow); animation: tin .4s cubic-bezier(.3,1.5,.5,1); font-size: 14px; cursor: pointer; }
-.toast.out { animation: tout .3s forwards; }
+.toasts { position: fixed; z-index: 950; right: 16px; top: 76px; display: grid; gap: 8px; width: min(340px, calc(100% - 32px)); pointer-events: none; }
+.toast { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 18px; background: rgba(255,255,255,.96); box-shadow: var(--shadow); animation: tin .4s cubic-bezier(.3,1.5,.5,1); font-size: 14px; }
+.toast.act { pointer-events: auto; cursor: pointer; }
+.toast.still { animation: none; }
+.toast.out, .toast.still.out { animation: tout .3s forwards; }
 .toast .e { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #5b5fb3; }
 @keyframes tin { from { transform: translateX(40px); opacity: 0; } }
 @keyframes tout { to { transform: translateX(40px); opacity: 0; } }
@@ -1568,8 +1570,15 @@ html .topbar .bell-btn ~ .gear-btn, html .topbar .bell-btn ~ .me-btn { margin-le
 .pcard-via .pair .avatar { width: 22px; height: 22px; font-size: 10px; border: 2px solid #fff; margin-right: -7px; }
 .pcard-via .pair .avatar:last-child { margin-right: 4px; }
 .pcard-acts { display: flex; gap: 8px; margin: 2px 0 14px; }
-.pcard-acts .btn { flex: 1; justify-content: center; }
+.pcard-acts .btn { flex: 1; justify-content: center; white-space: nowrap; }
 .pcard-acts .btn.icon-only { flex: none; width: 44px; padding: 0; }
+@media (max-width: 520px) {
+  /* 휴대폰: 팔로우·대화·편지·더 보기가 한 줄에 들어가게 줄인다 */
+  .pcard-acts { gap: 6px; }
+  .pcard-acts .btn { padding: 9px 10px; font-size: 14px; gap: 4px; }
+  .pcard-acts .btn.icon-only { width: 40px; padding: 0; }
+}
+@media (max-width: 370px) { .pcard-acts .btn:not(.icon-only) svg { display: none; } }
 .pcard-tabs { display: flex; border-top: 1px solid var(--line); margin: 0 -24px; }
 .pcard-tabs button { flex: 1; border: 0; background: none; padding: 12px 4px 10px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--ink-faint); border-top: 2px solid transparent; margin-top: -1px; cursor: pointer; font-size: 14px; }
 .pcard-tabs button.on { color: var(--ink); border-top-color: var(--ink); font-weight: 700; }
@@ -1762,3 +1771,40 @@ button, a, label, [role="button"], .cal-d, .pick-opt { touch-action: manipulatio
 html.dark .cal-fold, html.dark .cal-peek:hover { background: rgba(255,255,255,.06); }
 html.dark .cal-today-n { background: #4b3050; color: #ffb3cc; }
 @media (max-width: 480px) { .cal-peek small { display: none; } }
+
+/* 다른 사이트 안(iframe)에 넣으면 정원을 가리고 안내만 보여 준다 (클릭 가로채기 방지) */
+html.framed body > * { display: none !important; }
+html.framed body::before { content: "보안을 위해 다른 사이트 안에서는 Memory Garden을 열 수 없어요. 주소창에 직접 입력해 열어 주세요."; display: block; max-width: 420px; margin: 18vh auto 0; padding: 0 24px; text-align: center; font-size: 16px; line-height: 1.7; color: #3a4166; }
+html.dark.framed body::before { color: #e6e8fa; }
+
+/* ---------- 정원 타임랩스 ---------- */
+.garden.gl-on .g-item { opacity: 0; visibility: hidden; animation: none; pointer-events: none; } /* 아직 안 핀 선물은 키보드로도 못 가게 */
+.garden.gl-on .g-item.gl-show { opacity: 1; visibility: visible; pointer-events: auto; animation: grow .55s cubic-bezier(.3,1.6,.5,1) backwards, bob 4s ease-in-out infinite; animation-delay: 0s, var(--bd, 0s) !important; } /* 처음 그릴 때의 차례 지연 없이 바로 */
+.garden.gl-done .g-item.gl-show { animation: bob 4s ease-in-out infinite; animation-delay: var(--bd, 0s) !important; }
+.garden.gl-on .garden-tools { visibility: hidden; }
+.garden.gl-after .g-item { animation: bob 4s ease-in-out infinite; animation-delay: var(--bd, 0s) !important; } /* 닫을 때 다시 자라나지 않게 */
+html.lite .garden.gl-after .g-item { animation: none; }
+.gl-bar { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 9px 10px 11px 12px; border-radius: 18px; background: rgba(255,255,255,.94); box-shadow: 0 6px 18px rgba(90,100,170,.18); border: 1px solid rgba(255,255,255,.9); animation: glIn .3s ease-out; }
+@keyframes glIn { from { opacity: 0; transform: translateY(8px); } }
+.gl-bar.up { top: 12px; bottom: auto; animation-name: glDown; }
+@keyframes glDown { from { opacity: 0; transform: translateY(-8px); } }
+.garden.gl-up .garden-title, .garden.gl-up .garden-sub, .garden.gl-up .celestial { visibility: hidden; }
+.gl-ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; background: linear-gradient(135deg, #b9a6f5, #f5a3c2); }
+.gl-cap { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.gl-cap b { font-size: 14px; color: #5f59b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-cap b small { font-weight: 400; color: var(--ink-faint); font-size: 12px; margin-left: 4px; }
+.gl-cap span { font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-btn { flex: none; border: 0; border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 12.5px; font-weight: 700; color: #5b55b8; background: rgba(123,116,214,.13); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; min-height: 34px; }
+.gl-btn:hover { background: rgba(123,116,214,.22); }
+.gl-x { flex: none; border: 0; width: 34px; height: 34px; border-radius: 50%; background: transparent; color: var(--ink-faint); display: grid; place-items: center; cursor: pointer; }
+.gl-track { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 3px; border-radius: 3px; background: rgba(123,116,214,.15); overflow: hidden; }
+.gl-track i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #b9a6f5, #f5a3c2); transition: width .25s linear; }
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+html.dark .gl-bar { background: rgba(38,42,78,.95); border-color: rgba(255,255,255,.08); }
+html.dark .gl-cap b { color: #cfc9ff; }
+html.dark .gl-btn { color: #d6d1ff; background: rgba(185,166,245,.18); }
+html.lite .gl-bar { animation: none; }
+html.lite .garden.gl-on .g-item.gl-show { animation: grow .4s ease-out backwards; }
+html.lite .garden.gl-done .g-item.gl-show { animation: none; }
+@media (prefers-reduced-motion: reduce) { .garden.gl-on .g-item.gl-show, html.lite .garden.gl-on .g-item.gl-show { animation: none; } .gl-bar { animation: none; } .gl-track i { transition: none; } }
+@media (max-width: 560px) { .gl-bar { left: 8px; right: 8px; bottom: 8px; gap: 8px; padding: 8px 8px 10px 10px; } .gl-bar.up { top: 8px; } .gl-ic { display: none; } .gl-btn { padding: 6px 10px; } }

@@ -99,7 +99,26 @@ const crushOf = id => S.crushes?.find(c => c.target === id);
 const crushMark = id => { const c = crushOf(id); return c ? `<span class="crush-mark ${c.mutual ? 'mutual' : ''}" title="${c.mutual ? '서로 좋아해요' : '내 짝사랑 (나만 보여요)'}">${ic('heart', 11)}${c.mutual ? '서로' : ''}</span>` : ''; };
 const shownConvs = () => S.convs.filter(c => !isBlocked(c.partner_id)).sort((a, b) => new Date(b.last_at) - new Date(a.last_at));
 // 차단 등으로 서버가 거절하면 이유를 드러내지 않고 짧게 알린다
-const sendErr = ex => /row-level security|violates/i.test(ex?.message || '') ? '지금은 이 친구에게 보낼 수 없어요' : (ex?.message || String(ex));
+// 서버·브라우저 오류를 사람이 읽을 수 있는 말로 바꾼다. 표·정책 이름 같은 내부 정보는 화면에 내보내지 않는다
+function errText(e) {
+  const m = String(e?.message ?? e ?? '');
+  // 데이터베이스 내부 문구 (사용자가 넣은 값이 섞여 있을 수 있어 먼저 거른다)
+  if (/row-level security|permission denied|42501/i.test(m)) return '지금은 할 수 없는 동작이에요';
+  if (/duplicate key|23505/i.test(m)) return '이미 처리되었어요';
+  if (/violates|constraint|invalid input|22p02|value too long|out of range/i.test(m)) return '입력한 내용을 확인해 주세요';
+  if (/[가-힣]/.test(m)) return m.slice(0, 200); // 서비스가 만든 안내 문구는 그대로
+  if (/failed to fetch|networkerror|load failed|network request failed|network error|timed? ?out|aborted/i.test(m)) return '인터넷 연결을 확인해 주세요';
+  if (/jwt|refresh token|not authenticated|invalid claim|session/i.test(m)) return '로그인이 만료되었어요. 새로고침해 주세요';
+  if (/too many|rate limit|429/i.test(m)) return '너무 빨리 시도하고 있어요. 잠시 후 다시 해 주세요';
+  if (/payload too large|too large|maximum allowed size|413/i.test(m)) return '파일이 너무 커요';
+  if (/mime|content.type|not supported/i.test(m)) return '올릴 수 없는 형식이에요';
+  if (/not allowed|forbidden|unauthorized|403/i.test(m)) return '지금은 할 수 없는 동작이에요';
+  if (/already exists/i.test(m)) return '이미 처리되었어요';
+  if (/not found|404|no rows/i.test(m)) return '찾을 수 없어요. 이미 지워졌을 수 있어요';
+  console.warn(e);
+  return '문제가 생겼어요. 잠시 후 다시 시도해 주세요';
+}
+const sendErr = ex => /row-level security|violates/i.test(ex?.message || '') ? '지금은 이 친구에게 보낼 수 없어요' : errText(ex);
 // 프로필 사진은 Google 프로필 사진과 이 서비스 저장소의 사진만 그린다 (서버도 같은 규칙으로 막음)
 const AV_OK = new RegExp('^(https://lh[3-6]\\.googleusercontent\\.com/|' + CONFIG.SUPABASE_URL.replace(/[.]/g, '\\.') + '/storage/v1/object/public/mg-avatars/|data:image/(webp|jpeg|png);base64,)');
 
@@ -140,7 +159,7 @@ const CHAR_KEYS = Object.keys(CHARS);
 // 사진이 없으면 사람마다 정해지는 기본 캐릭터, 'mg:<캐릭터|letter>:<색>' 이면 고른 캐릭터(또는 이름 첫 글자)
 function charOf(p) {
   const m = /^mg:([a-z]+):([a-z]+)$/.exec(p?.avatar_url || '');
-  if (m && (CHARS[m[1]] || m[1] === 'letter') && CHAR_COLORS[m[2]]) return { c: m[1], col: m[2], picked: true };
+  if (m && (Object.hasOwn(CHARS, m[1]) || m[1] === 'letter') && Object.hasOwn(CHAR_COLORS, m[2])) return { c: m[1], col: m[2], picked: true };
   const h = hash(p?.id || '?');
   return { c: CHAR_KEYS[(h >>> 5) % CHAR_KEYS.length], col: Object.keys(CHAR_COLORS)[h % 6], picked: false };
 }
@@ -255,7 +274,7 @@ async function saveMood(patch, msg) {
     S.profile = await api.updateProfile(patch);
     closeModal(); renderSidebar(); refreshMood();
     toast(msg, 'sparkle');
-  } catch (ex) { toast('저장하지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast('저장하지 못했어요: ' + esc(errText(ex)), 'alert'); }
 }
 
 /* ================= 이펙트 ================= */
@@ -288,13 +307,22 @@ function flyEnvelope(fromEl, iconHTML) {
     { transform: 'translate(420px,-620px) scale(.4) rotate(20deg)', opacity: 0 },
   ], { duration: 1200, easing: 'cubic-bezier(.4,0,.2,1)' }).onfinish = () => s.remove();
 }
+// 알림(토스트)은 열린 창 위에 보여야 한다. 창(<dialog>)은 화면 맨 위 층에 떠서 body 에 둔 알림이 그 뒤에 가려졌다:
+// 알림 상자를 맨 위에 열린 창 안으로 옮기고, 창이 닫히면 그 아래 창이나 body 로 되돌린다
+function placeToasts() {
+  const box = toast.box ||= document.getElementById('toasts'), m = document.getElementById('modal');
+  const host = [...document.querySelectorAll('dialog.ask[open]')].pop() || (m?.open ? m : document.body);
+  if (box.parentNode === host) return;
+  box.querySelectorAll('.toast:not(.out)').forEach(t => t.classList.add('still')); // 옮기면 등장 효과가 다시 재생되므로 끈다
+  host.appendChild(box);
+}
 function toast(html, icon = 'snowflake', onClick) {
   const t = document.createElement('div');
   t.className = 'toast';
   const tone = { alert: 'peach', lock: 'lav', heart: 'pink', flower: 'pink', mail: 'lav', chat: 'butter', moon: 'lav', link: 'mint', check: 'mint', clock: 'lav', camera: 'pink', layers: 'lav', trash: 'sky', rainbow: 'sky', flag: 'pink', party: 'butter', ban: 'lav', bell: 'butter', userPlus: 'lav', notebook: 'mint', star: 'butter', share: 'sky', download: 'mint' }[icon] || 'sky';
   t.innerHTML = `<span class="e tint-${tone}">${icon.startsWith('<') ? icon : ic(icon, 20)}</span><div>${html}</div>`;
-  if (onClick) t.addEventListener('click', () => { onClick(); dismiss(); });
-  $('#toasts').appendChild(t);
+  if (onClick) { t.classList.add('act'); t.addEventListener('click', () => { onClick(); dismiss(); }); } // 누를 수 있는 알림만 터치를 받는다
+  placeToasts(); toast.box.appendChild(t);
   const dismiss = () => { t.classList.add('out'); setTimeout(() => t.remove(), 300); };
   setTimeout(dismiss, 4200);
 }
@@ -454,13 +482,20 @@ function snow() {
 /* ================= 모달 ================= */
 const modal = $('#modal');
 let modalClose = null;
+// 창 속 영상·소리를 멈추고 디코더와 메모리를 바로 돌려준다
+function unloadModalMedia() {
+  $$('#modalBody video, #modalBody audio').forEach(v => { try { v.pause(); if (v.getAttribute('src')) { v.removeAttribute('src'); v.load(); } } catch { /* 무시 */ } });
+}
 function openModal(html, { wide = false, onClose = null, locked = false } = {}) {
+  // 앞 창의 정리(onClose)를 먼저 한다: 열린 창의 내용을 바꿀 때도, 방금 닫아 close 이벤트가 아직 오지 않았을 때도
+  if (modalClose) { const f = modalClose; modalClose = null; try { f(); } catch (e) { console.warn(e); } }
+  unloadModalMedia();
   $('#modalBody').innerHTML = html;
   modal.classList.toggle('wide', wide);
   modal.dataset.locked = locked ? '1' : '';
   $('.modal-x', modal).hidden = locked;
   modalClose = onClose;
-  if (!modal.open) { lockScroll(); modal.showModal(); }
+  if (!modal.open) { lockScroll(); modal.showModal(); placeToasts(); }
   return $('#modalBody');
 }
 function closeModal() { if (modal.open) modal.close(); }
@@ -479,7 +514,13 @@ function unlockScroll() {
   Object.assign(document.body.style, { position: '', top: '', left: '', right: '' });
   scrollTo({ top: y, behavior: 'instant' });
 }
-modal.addEventListener('close', () => { unlockScroll(); const f = modalClose; modalClose = null; f?.(); });
+modal.addEventListener('close', () => {
+  if (modal.open) return; // 닫자마자 다른 창이 열렸다: 앞 창 정리는 openModal 이 이미 했고, 스크롤 잠금은 그대로 둔다
+  placeToasts(); // 창 안에 있던 알림은 아래 창이나 body 로
+  if (!$('#shortsView')) unlockScroll(); // 숏폼 보기가 열려 있으면 잠금은 숏폼이 계속 쓴다
+  const f = modalClose; modalClose = null; f?.();
+  unloadModalMedia();
+});
 modal.addEventListener('cancel', e => { if (modal.dataset.locked) e.preventDefault(); });
 $('.modal-x', modal).addEventListener('click', closeModal);
 modal.addEventListener('click', e => { if (e.target === modal && !modal.dataset.locked) closeModal(); });
@@ -516,8 +557,8 @@ function ask({ title = '', text = '', ok = '확인', cancel = '취소', danger =
       result = field ? field.value : true; d.close();
     });
     d.addEventListener('click', e => { if (e.target === d) d.close(); });
-    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
-    d.showModal();
+    d.addEventListener('close', () => { d.remove(); placeToasts(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    d.showModal(); placeToasts();
     if (field) { field.focus(); if (input.readonly) field.select(); } else okBtn.focus();
   });
 }
@@ -546,8 +587,8 @@ function pick({ title = '', icon = 'check', options = [], value = null, search =
     $$('.pick-opt', d).forEach(b => b.addEventListener('click', () => { result = b.dataset.v; d.close(); }));
     $('.pick-x', d).addEventListener('click', () => d.close());
     d.addEventListener('click', e => { if (e.target === d) d.close(); });
-    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
-    d.showModal();
+    d.addEventListener('close', () => { d.remove(); placeToasts(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    d.showModal(); placeToasts();
     ($('.pick-opt.on', d) || q || $('.pick-opt', d))?.focus();
     $('.pick-opt.on', d)?.scrollIntoView({ block: 'center' });
   });
@@ -609,9 +650,9 @@ function pickDateTime({ title = '도착할 날짜와 시각', value = '', min = 
     let result = null;
     const own = lockedY === null; lockScroll();
     d.addEventListener('click', e => { if (e.target === d) d.close(); });
-    d.addEventListener('close', () => { d.remove(); if (own && !modal.open) unlockScroll(); resolve(result); });
+    d.addEventListener('close', () => { d.remove(); placeToasts(); if (own && !modal.open) unlockScroll(); resolve(result); });
     draw();
-    d.showModal();
+    d.showModal(); placeToasts();
     $('[data-ok]', d)?.focus();
   });
 }
@@ -626,15 +667,22 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 안전 업데이트</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 정원 타임랩스와 보안 강화</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-pink">${ic('play', 16)}</span>정원 타임랩스: 정원에 핀 마음을 받은 순서대로 다시 피워 보기 (정원의 날씨·꾸미기 버튼 옆 '타임랩스' 버튼)</li>
+      <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 허락한 스크립트·연결만 쓰도록 보안 정책(CSP) 적용, 다른 사이트 안에 넣어 누르게 하는 공격 차단, 오류 문구에서 내부 정보 빼기</li>
+      <li><span class="c tint-lav">${ic('check', 16)}</span>고친 문제: 프로필에서 게시물·숏폼을 눌러도 열리지 않거나 창 뒤에 가려지던 문제, 게시물의 작은따옴표(')가 #39 해시태그로 보이던 문제, 가입 화면에서 뒤로 가기를 누르면 빈 화면이 되던 문제, 창을 이어 열거나 불러오는 중에 창을 바꿀 때 뒤 화면이 스크롤되거나 오류가 나고 사진·영상 미리보기 메모리가 남던 문제, 창이나 숏폼을 보는 동안 알림이 뒤에 가려지던 문제, 휴대폰 프로필의 팔로우·대화·편지 버튼 글자가 한 글자씩 줄바꿈되던 문제</li>
+      <li><span class="c tint-sky">${ic('calendar', 16)}</span>그동안 더해진 것: 피드(사진 게시물·숏폼)와 알림, 캘린더와 일정 알림, 대화방 /일정추가, 짝사랑, 절전 모드, 휴대폰 뒤로 가기, iPhone 화면 다듬기</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.2.2 · 안전 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('ban', 16)}</span>차단: 대화방 오른쪽 위 버튼이나 신고할 때 함께. 서로 메시지·편지·선물·눈뭉치를 보낼 수 없고 목록에서 숨겨져요. 설정에서 해제</li>
       <li><span class="c tint-butter">${ic('bell', 16)}</span>브라우저 알림: 다른 탭·창을 보고 있어도 새 메시지·편지를 알려 줘요 (설정 → 알림)</li>
       <li><span class="c tint-pink">${ic('mail', 16)}</span>탭 아이콘에 읽지 않은 수 표시</li>
       <li><span class="c tint-sky">${ic('info', 16)}</span>확인 창과 고르기 칸(지역, 커플 신청 친구, 예약 날짜·시각)을 휴대폰 기본 창 대신 정원 안의 팝업으로</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 눈뭉치 보낸 사람 위조 차단, 실시간 채널은 가입자만, 프로필 사진 주소 제한, 도배 방지</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.1.0 · 패치 III</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('menu', 16)}</span>사이드바: 왼쪽 메뉴로 탭 이동 (휴대폰은 왼쪽 위 메뉴 버튼). 설정에서 위쪽 가로 탭으로 바꿀 수 있어요</li>
@@ -735,7 +783,7 @@ function onboarding() {
       if (!over14 && (!p.guardianName || p.guardianContact.length < 5 || !p.guardianAgree)) return ($('#jErr', body).textContent = '법정대리인 성명, 연락처와 동의 확인이 필요해요.');
       $('#jSubmit', body).disabled = true;
       try { const prof = await api.join(p); modal.dataset.locked = ''; closeModal(); resolve(prof); }
-      catch (err) { $('#jErr', body).textContent = '가입하지 못했어요: ' + (err.message || err); $('#jSubmit', body).disabled = false; }
+      catch (err) { $('#jErr', body).textContent = '가입하지 못했어요: ' + errText(err); $('#jSubmit', body).disabled = false; }
     });
   });
 }
@@ -775,8 +823,10 @@ function armTrap() {
 function backOnce() {
   const dlg = [...document.querySelectorAll('dialog.ask[open]')].pop();
   if (dlg) { dlg.close(); return true; }
-  if ($('#shortsView')) { closeShorts(); return true; }
-  if (modal.open) { modal.close(); return true; }
+  // 가입·이용 정지 안내처럼 닫으면 안 되는 창은 그대로 두고, 두 번 누르면 나가게 한다
+  // 창은 숏폼 위에 뜨므로(숏폼 → 댓글) 창을 먼저 닫는다
+  if (modal.open) { if (modal.dataset.locked) return false; modal.close(); return true; }
+  if ($('#shortsView')) { closeShorts(true); return true; }
   if (document.documentElement.classList.contains('sb-open')) { closeDrawer(); return true; }
   const ny = $('#nyOverlay'); if (ny && !ny.hidden && ny.classList.contains('hny')) { ny.hidden = true; return true; }
   if (S.tab === 'garden' && S.editing) { S.editing = null; renderGarden(); return true; }
@@ -926,17 +976,18 @@ async function openWrapped() {
   const year = wrappedYear() || new Date().getFullYear();
   let url = null;
   const body = openModal(`<div class="wrapped"><div class="wrapped-loading">${ic('sparkle', 28, '#e77fa6')}<span>올해의 정원을 돌아보는 중…</span></div></div>`, { onClose: () => url && URL.revokeObjectURL(url) });
+  const box = $('.wrapped', body); // 창 내용이 바뀌면 이 요소가 문서에서 빠진다
   try {
     const data = await api.wrapped(year);
     const top = data.top?.[0] ? person(data.top[0].id) : null;
     const friend = top && top.id ? { name: top.display_name || '친구', color: AV_COLORS[hash(top.id) % AV_COLORS.length] } : null;
     const cv = await drawWrapped(data, { name: S.profile?.display_name || '나', friend });
     const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
-    if (!modal.open || !body.isConnected) return;
+    if (!modal.open || !box.isConnected) return;
     url = URL.createObjectURL(blob);
     const file = new File([blob], `memory-garden-${year}.png`, { type: 'image/png' });
     const canShare = !!navigator.canShare?.({ files: [file] });
-    $('.wrapped', body).innerHTML = `
+    box.innerHTML = `
       <img class="wrapped-img" data-allow-save src="${url}" alt="${esc(wrappedSummary(data, friend?.name))}">
       <div class="wrapped-actions">
         <button class="btn" id="wrSave">${ic('image', 16)} 이미지로 저장</button>
@@ -951,11 +1002,75 @@ async function openWrapped() {
       try { await navigator.share({ files: [file], title: `${year} 나의 정원 결산` }); } catch { /* 취소 */ }
     });
   } catch (e) {
-    $('.wrapped', body).innerHTML = `<p class="err" style="text-align:center;padding:30px 0">결산을 불러오지 못했어요: ${esc(e.message)}</p>`;
+    if (box.isConnected) box.innerHTML = `<p class="err" style="text-align:center;padding:30px 0">결산을 불러오지 못했어요: ${esc(errText(e))}</p>`;
   }
 }
 
+/* ---------- 정원 타임랩스 ----------
+   정원에 핀 마음(편지·꽃·무지개·하트)을 받은 순서대로 하나씩 다시 피운다. 날짜와 보낸 친구를 아래 막대에 보여 준다.
+   서버에 새로 묻지 않고 이미 받은 편지 목록만 쓴다. 절전 모드·움직임 줄이기에서는 효과를 가볍게. */
+let lapseRun = 0, lapseRedraw = false;
+function playLapse() {
+  const g = $('#garden'); if (!g || S.editing) return;
+  const items = $$('.g-item', g).map(b => ({ b, l: S.letters.find(x => x.id === b.dataset.letter) })).filter(x => x.l)
+    .sort((a, b) => new Date(at(a.l)) - new Date(at(b.l)));
+  if (items.length < 2) return toast('마음이 두 개 이상 피면 볼 수 있어요', 'flower');
+  const run = ++lapseRun, n = items.length;
+  const quiet = isLite() || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const thisYear = items.every(x => new Date(at(x.l)).getFullYear() === new Date().getFullYear());
+  const dateOf = l => new Date(at(l)).toLocaleDateString('ko-KR', thisYear ? { month: 'long', day: 'numeric', weekday: 'short' } : { year: 'numeric', month: 'long', day: 'numeric' });
+  const step = Math.max(150, Math.min(650, Math.round(8000 / n))); // 많아도 10초 안팎
+  // 막대는 선물이 덜 놓인 쪽에 띄운다. 기본 배치는 제목이 있는 위쪽이 비어 있어 위로 간다 (꾸미기로 옮긴 정원은 따져 본다)
+  const yOf = b => parseFloat(b.style.top) || 50;
+  const up = items.filter(x => yOf(x.b) < 22).length <= items.filter(x => yOf(x.b) > 79).length;
+  $('#glBar', g)?.remove();
+  g.classList.remove('gl-done', 'gl-after', 'gl-up'); g.classList.add('gl-on');
+  if (up) g.classList.add('gl-up');
+  items.forEach(x => x.b.classList.remove('gl-show'));
+  g.insertAdjacentHTML('beforeend', `<div class="gl-bar${up ? ' up' : ''}" id="glBar" role="group" aria-label="정원 타임랩스">
+    <span class="gl-ic">${ic('play', 15)}</span><div class="gl-cap" aria-hidden="true"><b></b><span></span></div>
+    <button type="button" class="gl-btn" data-gl="skip">${ic('x', 13)} 건너뛰기</button>
+    <div class="gl-track" aria-hidden="true"><i></i></div><span class="sr-only" aria-live="polite"></span></div>`);
+  const bar = $('#glBar', g), cap = $('.gl-cap', bar), fill = $('.gl-track i', bar);
+  $('.sr-only', bar).textContent = `받은 마음 ${n}개를 받은 순서대로 보여 줘요`;
+  let i = 0, timer = 0;
+  const finish = () => {
+    clearTimeout(timer);
+    if (run !== lapseRun || !g.isConnected) return;
+    items.forEach(x => x.b.classList.add('gl-show'));
+    g.classList.add('gl-done');
+    fill.style.width = '100%';
+    const from = dateOf(items[0].l), to = dateOf(items[n - 1].l);
+    $('.gl-ic', bar).innerHTML = ic('flower', 15);
+    cap.innerHTML = `<b>마음 ${n}개가 피어났어요</b><span>${esc(from)} ~ ${esc(to)}</span>`;
+    $('.sr-only', bar).textContent = `마음 ${n}개가 피어났어요. ${from}부터 ${to}까지`;
+    $('[data-gl]', bar).outerHTML = `<button type="button" class="gl-btn" data-gl="again">${ic('undo', 13)} 다시 보기</button><button type="button" class="gl-x" data-gl="close" aria-label="타임랩스 닫기">${ic('x', 14)}</button>`;
+    $('[data-gl="again"]', bar).addEventListener('click', playLapse);
+    $('[data-gl="close"]', bar).addEventListener('click', () => { lapseRun++; close(); });
+    if (!quiet) { const r = g.getBoundingClientRect(); burst(['petal', 'sparkle', 'heart'], r.left + r.width / 2, r.top + r.height * .55, 12, 140); }
+    chime();
+    timer = setTimeout(() => { if (run === lapseRun) close(); }, 7000);
+  };
+  const close = () => {
+    clearTimeout(timer); bar.remove(); g.classList.remove('gl-on', 'gl-done', 'gl-up'); g.classList.add('gl-after'); items.forEach(x => x.b.classList.remove('gl-show'));
+    if (lapseRedraw) { lapseRedraw = false; if (S.tab === 'garden') renderGarden(); } // 보는 동안 미뤄 둔 새 소식 반영
+  };
+  const tick = () => {
+    if (run !== lapseRun || !g.isConnected) return;
+    if (i >= n) return finish();
+    const { b, l } = items[i++];
+    b.classList.add('gl-show');
+    cap.innerHTML = `<b>${esc(dateOf(l))} <small>${i} / ${n}</small></b><span>${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}</span>`;
+    fill.style.width = (i / n * 100).toFixed(1) + '%';
+    timer = setTimeout(tick, step);
+  };
+  $('[data-gl="skip"]', bar).addEventListener('click', () => { if (run === lapseRun) finish(); });
+  timer = setTimeout(tick, quiet ? 150 : 450);
+}
+
 function renderGarden() {
+  // 타임랩스를 보는 동안 새 소식으로 정원을 다시 그리면 끊기므로, 끝난 뒤로 미룬다
+  if (!S.editing && $('#glBar')) { lapseRedraw = true; return; }
   const el = $('#tab-garden');
   const got = S.letters.filter(l => l.recipient_id === S.me.id && !pending(l));
   const sent = S.letters.filter(l => l.sender_id === S.me.id);
@@ -969,7 +1084,7 @@ function renderGarden() {
   for (const { l, i, x, y } of gardenSpots(got, g)) {
     const size = l.kind === 'letter' ? 20 : 18 + Math.round(rand(l.id, 3) * 6);
     const tint = l.kind === 'flower' ? (FLOWERS[l.style]?.tint || 'pink') : GIFTS[l.kind].tint;
-    items += `<button class="g-item tint-${tint}${l.read_at ? '' : ' is-new'}" data-letter="${esc(l.id)}" style="left:${(+x).toFixed(1)}%;top:${(+y).toFixed(1)}%;animation-delay:${Math.min(i, 24) * .04}s,-${(rand(l.id, 4) * 4).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}" aria-label="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${l.kind === 'letter' ? ic(l.read_at ? 'mailOpen' : 'mail', size, GIFTS.letter.color) : giftIcon(l, size)}</button>`;
+    items += `<button class="g-item tint-${tint}${l.read_at ? '' : ' is-new'}" data-letter="${esc(l.id)}" style="left:${(+x).toFixed(1)}%;top:${(+y).toFixed(1)}%;animation-delay:${Math.min(i, 24) * .04}s,-${(rand(l.id, 4) * 4).toFixed(2)}s;--bd:-${(rand(l.id, 4) * 4).toFixed(2)}s" title="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}" aria-label="${esc(person(l.sender_id).display_name)}님의 ${esc(giftLabel(l))}">${l.kind === 'letter' ? ic(l.read_at ? 'mailOpen' : 'mail', size, GIFTS.letter.color) : giftIcon(l, size)}</button>`;
   }
   const decor = (g.decor || []).filter(d => DECOR[d.k]).map((d, i) => `<span class="g-decor" data-decor="${i}" style="left:${(+d.x).toFixed(1)}%;top:${(+d.y).toFixed(1)}%" title="${DECOR[d.k][0]}">${ic(d.k, 34, DECOR[d.k][1])}${editing ? `<button class="g-x" data-rm="${i}" aria-label="${DECOR[d.k][0]} 치우기">${ic('x', 12)}</button>` : ''}</span>`).join('');
   const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(at(l))}</time></li>`).join('');
@@ -990,7 +1105,7 @@ function renderGarden() {
         <div class="garden-sub">${got.length ? `받은 마음 ${got.length}개가 피어 있어요` : '아직 조용한 정원이에요. 친구에게 먼저 꽃을 건네 볼까요?'}</div>
         <div class="garden-tools">
           <button type="button" class="sky-chip" id="skyChip" title="정원 설정">${ic(wxIcon, 15)} ${skyLabel()}</button>
-          ${editing ? '' : `<button type="button" class="sky-chip" id="decoBtn">${ic('brush', 15)} 꾸미기</button>`}
+          ${editing ? '' : `${got.length > 1 ? `<button type="button" class="sky-chip" id="lapseBtn" title="받은 마음이 피어난 순서대로 다시 보여 줘요">${ic('play', 14)} 타임랩스</button>` : ''}<button type="button" class="sky-chip" id="decoBtn">${ic('brush', 15)} 꾸미기</button>`}
         </div>
         ${decor}${items}
       </div>
@@ -1018,7 +1133,8 @@ function renderGarden() {
   if (!editing) loadEvents();
   if (!editing) {
     $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
-    $('#decoBtn', el).addEventListener('click', () => { S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
+    $('#lapseBtn', el)?.addEventListener('click', playLapse);
+    $('#decoBtn', el).addEventListener('click', () => { lapseRun++; S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
     return;
   }
   const E = S.editing;
@@ -1039,7 +1155,7 @@ function renderGarden() {
     E.pos = Object.fromEntries(Object.entries(E.pos || {}).filter(([k]) => ids.has(k)));
     e.currentTarget.disabled = true;
     try { await api.saveGarden(E); S.garden = E; S.editing = null; renderGarden(); toast('정원을 새로 꾸몄어요', 'flower'); }
-    catch (ex) { e.currentTarget.disabled = false; toast('저장하지 못했어요: ' + esc(ex.message), 'alert'); }
+    catch (ex) { e.currentTarget.disabled = false; toast('저장하지 못했어요: ' + esc(errText(ex)), 'alert'); }
   });
   // 끌어서 옮기기 (마우스·터치 공통)
   const box = $('#garden', el);
@@ -1164,14 +1280,15 @@ function renderSettings() {
   $('#sVer', el).addEventListener('click', openVersion);
   $('#sPriv', el).addEventListener('click', openPrivacy);
 }
-async function signOutNow() { await api.signOut(); location.href = location.pathname; }
+// 로그아웃: 이 기기에 남은 내 기록(숨긴 추천 친구)도 지운다. 같은 기기를 다른 사람이 써도 보이지 않게
+async function signOutNow() { try { localStorage.removeItem('mg-rec-hide'); } catch { /* 저장소 없음 */ } await api.signOut(); location.href = location.pathname; }
 async function leaveNow(errEl) {
   const ok = await ask({ title: '정말 탈퇴할까요?', danger: true, ok: '탈퇴하기',
     text: '탈퇴하면 아래 정보가 모두 삭제되고 되돌릴 수 없어요.\n· 프로필과 사진, 멀티프로필\n· 주고받은 편지·선물과 메시지\n· 커플 공개, 차단 목록\n· 정원 꾸미기와 추억앨범\n계속하려면 아래 칸에 "탈퇴"라고 입력해 주세요.',
     input: { placeholder: '탈퇴', match: '탈퇴' } });
   if (ok?.trim() !== '탈퇴') return;
-  try { await api.leave(); await ask({ title: '탈퇴가 완료되었어요', text: '그동안 고마웠어요. 따뜻한 겨울 보내세요.', icon: 'heart', alert: true }); location.href = location.pathname; }
-  catch (ex) { errEl.textContent = '탈퇴하지 못했어요: ' + ex.message; }
+  try { await api.leave(); try { localStorage.removeItem('mg-rec-hide'); localStorage.removeItem('mg-invite'); } catch { /* 저장소 없음 */ } await ask({ title: '탈퇴가 완료되었어요', text: '그동안 고마웠어요. 따뜻한 겨울 보내세요.', icon: 'heart', alert: true }); location.href = location.pathname; }
+  catch (ex) { errEl.textContent = '탈퇴하지 못했어요: ' + errText(ex); }
 }
 
 /* ================= 커플 공개 ================= */
@@ -1190,7 +1307,6 @@ function coupleHTML() {
       <p><b>${esc(p.display_name)}</b>님과 커플로 공개 중이에요<small>${new Date(mine.accepted_at || mine.created_at).toLocaleDateString('ko-KR')}부터</small></p></div>
       <button type="button" class="btn ghost sm" data-cend="${esc(mine.id)}">커플 해제</button>`;
   } else {
-    const choices = others().filter(p => !coupleWith(p.id)).sort((a, b) => a.display_name.localeCompare(b.display_name, 'ko'));
     body = inc.map(c => `<div class="couple-req">${avatar(person(c.a))}<p><b>${esc(person(c.a).display_name)}</b>님이 커플 공개를 신청했어요</p>
         <div class="acts"><button type="button" class="btn sm" data-cacc="${esc(c.id)}">${ic('heart', 14)} 수락</button><button type="button" class="btn ghost sm" data-cdec="${esc(c.id)}">거절</button></div></div>`).join('') +
       (out ? `<div class="couple-req">${avatar(person(out.b))}<p><b>${esc(person(out.b).display_name)}</b>님에게 신청했어요. 수락을 기다리는 중이에요</p><div class="acts"><button type="button" class="btn ghost sm" data-cend="${esc(out.id)}">신청 취소</button></div></div>`
@@ -1204,7 +1320,7 @@ function bindCouple(root) {
   if (!root) return;
   const run = async (fn, msg, icon = 'heart') => {
     try { await fn(); if (msg) toast(msg, icon); await reloadCouples(); }
-    catch (e) { toast(esc(e.message || e), 'alert'); }
+    catch (e) { toast(esc(errText(e)), 'alert'); }
   };
   $('#coupleTo', root)?.addEventListener('click', async e => {
     const btn = e.currentTarget;
@@ -1260,7 +1376,7 @@ function openReport(target, about = '') {
       const alsoBlock = $('#repBlock', body).checked && !isBlocked(target);
       closeModal(); toast('신고를 접수했어요. 운영자가 확인할게요', 'flag');
       if (alsoBlock) await blockUser(target, false);
-    } catch (ex) { $('#repErr', body).textContent = ex.message || String(ex); btn.disabled = false; }
+    } catch (ex) { $('#repErr', body).textContent = errText(ex); btn.disabled = false; }
   });
 }
 
@@ -1484,22 +1600,22 @@ async function openLetter(id) {
         S.album.set(l.id, row); redrawAlbum();
         if (a === 'pin') { const r = $('#albumWrap', body).getBoundingClientRect(); burst(['sparkle', 'petal'], r.left + 60, r.top, 10, 80); toast('추억앨범에 담았어요', 'check'); }
         else toast('메모를 저장했어요', 'check');
-      } catch (e) { b.disabled = false; toast('담지 못했어요: ' + esc(e.message), 'alert'); }
+      } catch (e) { b.disabled = false; toast('담지 못했어요: ' + esc(errText(e)), 'alert'); }
     }
     if (a === 'unpin') {
-      try { await api.albumRemove(l.id); S.album.delete(l.id); redrawAlbum(); } catch (e) { toast('빼지 못했어요: ' + esc(e.message), 'alert'); }
+      try { await api.albumRemove(l.id); S.album.delete(l.id); redrawAlbum(); } catch (e) { toast('빼지 못했어요: ' + esc(errText(e)), 'alert'); }
     }
     if (a === 'cancel') {
       if (!(await ask({ title: '예약한 편지를 취소할까요?', text: '편지는 삭제되고 도착하지 않아요.', icon: 'clock', ok: '예약 취소', cancel: '그대로 두기', danger: true }))) return;
       try {
         if (!(await api.cancelLetter(id))) throw new Error('이미 배달된 편지예요');
         S.letters = S.letters.filter(x => x.id !== id); closeModal(); render(); toast('예약을 취소했어요', 'trash');
-      } catch (e) { toast('취소하지 못했어요: ' + esc(e.message), 'alert'); }
+      } catch (e) { toast('취소하지 못했어요: ' + esc(errText(e)), 'alert'); }
     }
     if (a === 'hide') {
       if (!(await ask({ title: '내 편지함에서 지울까요?', text: '상대방의 편지함에는 남아 있어요.', icon: 'trash', ok: '지우기', danger: true }))) return;
       try { await api.hideLetter(id); S.letters = S.letters.filter(x => x.id !== id); S.album.delete(id); closeModal(); render(); toast('편지를 지웠어요', 'trash'); }
-      catch (e) { toast('지우지 못했어요: ' + esc(e.message), 'alert'); }
+      catch (e) { toast('지우지 못했어요: ' + esc(errText(e)), 'alert'); }
     }
   }
   wire();
@@ -1688,7 +1804,7 @@ async function openTimer(id) {
       html: menuIc('clock', t ? '#7b74d6' : '#8a8fb5') })) });
   if (v === null || Number(v) === cur) return;
   try { await api.setDmTimer(id, Number(v)); }
-  catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  catch (ex) { toast(esc(errText(ex)), 'alert'); }
 }
 function onDmTimer(t) {
   const old = timerOf(t.partner);
@@ -1903,7 +2019,7 @@ function linkCard(text) {
 /* 채팅 사진 */
 const photoUrls = new Map(); // 경로 → { url, at }
 function photoHTML(m) {
-  const w = m.image_w || 4, h = m.image_h || 3;
+  const w = Math.max(1, +m.image_w || 4), h = Math.max(1, +m.image_h || 3);
   const src = m.image_local || photoUrls.get(m.image_path)?.url || '';
   // 사진 비율만큼 미리 자리를 잡아 두어, 사진이 늦게 떠도 대화가 밀리지 않게 한다
   return `<button type="button" class="photo-btn" data-photo="${esc(m.image_path || '')}" style="aspect-ratio:${w}/${h}" aria-label="사진 크게 보기">${src ? `<img src="${esc(src)}" alt="사진">` : `<img data-path="${esc(m.image_path)}" alt="사진">`}${m.pending ? '<span class="photo-wait"></span>' : ''}</button>`;
@@ -2023,7 +2139,7 @@ async function deliver(dest, draft, prep, what) {
 const sendText = (dest, text, links = {}) => deliver(dest, { body: text, ...links }, null, '메시지를');
 async function sendPhoto(dest, file) {
   let shot;
-  try { shot = await shrinkPhoto(file); } catch (ex) { return toast(esc(ex.message || ex), 'alert'); }
+  try { shot = await shrinkPhoto(file); } catch (ex) { return toast(esc(errText(ex)), 'alert'); }
   const { blob, w, h } = shot, local = URL.createObjectURL(blob);
   await deliver(dest, { image_local: local, image_w: w, image_h: h }, async tmp => {
     const path = await api.uploadChat(folderOf(dest), blob);
@@ -2427,7 +2543,7 @@ function pickMembers({ title, ok, exclude = [], withName = false, min = 1, max =
   okBtn.addEventListener('click', async () => {
     okBtn.disabled = true; $('#gErr', body).textContent = '';
     try { await onOk([...chosen], withName ? $('#gName', body).value.trim() : null); closeModal(); }
-    catch (ex) { $('#gErr', body).textContent = ex.message || String(ex); count(); }
+    catch (ex) { $('#gErr', body).textContent = errText(ex); count(); }
   });
 }
 function makeGroup() {
@@ -2470,7 +2586,7 @@ async function groupMenu(gid) {
     const n = await ask({ title: '방 이름 바꾸기', text: '단톡방의 모든 친구에게 바뀐 이름이 보여요.\n비워 두면 친구 이름으로 보여요.', icon: 'pen', ok: '바꾸기', input: { value: g.name || '', placeholder: '예) 연말 모임' } });
     if (n === null) return;
     try { await api.renameGroup(gid, n.trim().slice(0, 30)); await reloadGroups(); }
-    catch (ex) { toast('바꾸지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+    catch (ex) { toast('바꾸지 못했어요: ' + esc(errText(ex)), 'alert'); }
   }
 }
 function groupPeople(gid) {
@@ -2498,7 +2614,7 @@ async function leaveGroup(gid) {
     if (S.chat.group === gid) closeRoom();
     renderChat(); renderBadges();
     toast('단톡방에서 나왔어요', 'logout');
-  } catch (ex) { toast('나가지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast('나가지 못했어요: ' + esc(errText(ex)), 'alert'); }
 }
 /* 방장: 내보내기 · 넘기기 */
 async function kickMember(gid, uid) {
@@ -2510,7 +2626,7 @@ async function kickMember(gid, uid) {
     if (S.chat.group === gid) S.chat.members = await api.groupMembers(gid);
     await reloadGroups(); refreshTicks();
     toast(`${esc(n)}님을 내보냈어요`, 'logout');
-  } catch (ex) { toast('내보내지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast('내보내지 못했어요: ' + esc(errText(ex)), 'alert'); }
 }
 async function giveOwner(gid) {
   const g = groupOf(gid); if (!g) return;
@@ -2519,7 +2635,7 @@ async function giveOwner(gid) {
   if (!(await ask({ title: `${person(v).display_name}님에게 방장을 넘길까요?`, icon: 'crown', ok: '넘기기',
     text: '넘기고 나면 내보내기와 채팅봇 관리는 새 방장만 할 수 있어요.\n내가 만든 채팅봇은 그대로 남아요.' }))) return;
   try { await api.giveOwner(gid, v); await reloadGroups(); toast(`${esc(person(v).display_name)}님이 방장이 되었어요`, 'crown'); }
-  catch (ex) { toast('넘기지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  catch (ex) { toast('넘기지 못했어요: ' + esc(errText(ex)), 'alert'); }
 }
 /* 채팅봇: 정해진 시간에 단톡방에 자동으로 보내는 메시지 (방장만 만들고 지움) */
 const BOT_MAX = 10;
@@ -2554,17 +2670,20 @@ async function openBots(gid) {
       <div class="modal-foot"><div class="sub" id="botCount"></div><button class="btn" id="botAdd">${ic('plus', 16)} 채팅봇 추가</button></div>
     </form>` : ''}`);
   let list = [];
+  const listEl = $('#botList', body);
   const draw = () => {
-    $('#botList', body).innerHTML = list.length ? list.map(b => `<li>${ic('bot', 18, '#5aa9a0')}<div><b>${esc(botWhen(b))}</b>${b.repeat === 'once' ? '' : `<small class="rep">${REPEAT[b.repeat]} 반복 · 다음 ${esc(fmtWhen(new Date(b.next_at)))}</small>`}<p>${esc(b.body)}</p></div>${own ? `<button type="button" class="mini" data-bdel="${esc(b.id)}" title="삭제" aria-label="채팅봇 삭제">${ic('trash', 15, '#d6456e')}</button>` : ''}</li>`).join('')
+    if (!listEl.isConnected) return; // 창이 바뀌었다
+    listEl.innerHTML = list.length ? list.map(b => `<li>${ic('bot', 18, '#5aa9a0')}<div><b>${esc(botWhen(b))}</b>${b.repeat === 'once' ? '' : `<small class="rep">${REPEAT[b.repeat]} 반복 · 다음 ${esc(fmtWhen(new Date(b.next_at)))}</small>`}<p>${esc(b.body)}</p></div>${own ? `<button type="button" class="mini" data-bdel="${esc(b.id)}" title="삭제" aria-label="채팅봇 삭제">${ic('trash', 15, '#d6456e')}</button>` : ''}</li>`).join('')
       : `<li class="empty">${own ? '아직 채팅봇이 없어요. 아래에서 만들어 보세요' : '아직 채팅봇이 없어요'}</li>`;
     $$('[data-bdel]', body).forEach(b => b.addEventListener('click', async () => {
       if (!(await ask({ title: '이 채팅봇을 지울까요?', icon: 'trash', ok: '지우기', danger: true }))) return;
       try { await api.delBot(b.dataset.bdel); list = list.filter(x => x.id !== b.dataset.bdel); draw(); toast('채팅봇을 지웠어요', 'trash'); }
-      catch (ex) { toast('지우지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+      catch (ex) { toast('지우지 못했어요: ' + esc(errText(ex)), 'alert'); }
     }));
     if (own) { $('#botCount', body).textContent = `${list.length} / ${BOT_MAX}개`; $('#botAdd', body).disabled = list.length >= BOT_MAX; }
   };
   try { list = await api.groupBots(gid); } catch { list = []; }
+  if (!listEl.isConnected) return;
   draw();
   if (!own) return;
   // 기본: 다음 정각
@@ -2593,7 +2712,7 @@ async function openBots(gid) {
       toast(`채팅봇을 만들었어요 · ${esc(botWhen({ next_at: at.toISOString(), repeat: rep }))}`, 'bot');
       $('#botBody', body).value = '';
       list = await api.groupBots(gid).catch(() => list); draw();
-    } catch (ex) { err.textContent = ex.message || String(ex); $('#botAdd', body).disabled = false; }
+    } catch (ex) { err.textContent = errText(ex); $('#botAdd', body).disabled = false; }
   });
 }
 function poke(to, el) {
@@ -2625,7 +2744,7 @@ async function blockUser(id, confirmFirst = true) {
     reloadCouples().catch(() => {});
     render(); renderSidebar();
     return true;
-  } catch (ex) { toast('차단하지 못했어요: ' + esc(ex.message || ex), 'alert'); return false; }
+  } catch (ex) { toast('차단하지 못했어요: ' + esc(errText(ex)), 'alert'); return false; }
 }
 async function unblockUser(id) {
   const n = person(id).display_name;
@@ -2635,7 +2754,7 @@ async function unblockUser(id) {
     S.blocked.delete(id);
     toast(`<b>${esc(n)}</b>님 차단을 해제했어요`, 'check');
     render(); renderSidebar();
-  } catch (ex) { toast('해제하지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast('해제하지 못했어요: ' + esc(errText(ex)), 'alert'); }
 }
 function blockedHTML() {
   const list = [...S.blocked];
@@ -2729,7 +2848,7 @@ async function toggleClose(id) {
     if (on) { await api.closeRemove(id); S.social.close.delete(id); toast(`<b>${esc(n)}</b>님을 친한 친구에서 뺐어요`, 'star'); }
     else { await api.closeAdd(id); S.social.close.add(id); toast(`<b>${esc(n)}</b>님을 친한 친구로 표시했어요 (나만 보여요)`, 'star'); }
     refreshFriends();
-  } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast(esc(errText(ex)), 'alert'); }
 }
 /* ---------- 짝사랑 (몰래 좋아하기) ---------- */
 // 고른 사람은 나만 본다. 상대·운영자 화면 어디에도 나오지 않고, 두 사람이 서로 고른 경우에만 둘에게 알려 준다.
@@ -2760,7 +2879,14 @@ async function toggleCrush(id) {
   } catch (ex) { toast(esc(sendErr(ex)), 'alert'); }
 }
 // 서로 좋아하게 됐을 때: 하트가 터지고 두 사람 프사를 나란히
-function crushMatch(id, now = false) {
+function crushMatch(id, now = false, force = false) {
+  // 다른 창(글쓰기 등)을 쓰는 중이면 끊지 않고 알림만 띄운다. 누르면 크게 보여 준다
+  if (!now && !force && (modal.open || document.querySelector('dialog.ask[open]'))) {
+    toast(`<b>${esc(person(id).display_name)}</b>님과 서로 좋아하고 있었어요!<br><small>눌러서 보기</small>`, 'heart', () => crushMatch(id, false, true));
+    const c = crushOf(id); if (c) c.seen = true;
+    api.crushSeen().catch(() => {});
+    return;
+  }
   const p = person(id), me = S.profile || person(S.me.id);
   burst(['heart', 'heart', 'sparkle', 'heart'], innerWidth / 2, innerHeight / 2, 26, 240);
   chime();
@@ -2851,7 +2977,7 @@ async function friendMenu(id, anchor) {
   else if (v === 'unfollower') {
     if (!(await ask({ title: `${n}님을 팔로워에서 삭제할까요?`, text: '상대에게는 알리지 않아요. 상대가 다시 팔로우할 수는 있어요.', icon: 'users', ok: '삭제', danger: true }))) return;
     try { await api.removeFollower(id); S.social.follows = S.social.follows.filter(f => !(f.follower === id && f.followee === S.me.id)); refreshFriends(); toast('팔로워에서 삭제했어요', 'check'); }
-    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }
 }
 // 친구들 탭 위 ⋮: 초대 링크 · 내 방명록 · 내 팔로워 · 차단 관리
@@ -2993,10 +3119,12 @@ function openEventEditor({ ev = null, day = null, partner = null, title = '', at
   const f = $('#evForm');
   // 시간을 넣거나 지우면 알림 고르기도 바뀐다 (하루 종일이면 오전 9시 기준)
   let hadTime = !!$('#evTime', f).value;
-  $('#evTime', f).addEventListener('input', e => {
+  const onTime = e => {
     const has = !!e.target.value; if (has === hadTime) return; hadTime = has;
     const cur = $('#evRemind', f).value; $('#evRemind', f).innerHTML = remindOptions(has, cur === '' ? null : has ? remindDefault(true) : +cur);
-  });
+  };
+  // iPhone 시간 고르기는 input 대신 change 만 보내기도 한다
+  $('#evTime', f).addEventListener('input', onTime); $('#evTime', f).addEventListener('change', onTime);
   $('#evWith', f)?.addEventListener('change', e => { $('#evTellRow', f).hidden = !e.target.value; });
   $('#evCancel', f).addEventListener('click', closeModal);
   $('#evDel', f)?.addEventListener('click', async () => {
@@ -3105,9 +3233,9 @@ async function addEventFromChat(dest, arg) {
 // /일정: 이 친구와 함께 보는 일정
 let roomEvFor = null;
 async function openRoomEvents(pid) {
-  roomEvFor = pid;
   openModal(`<div class="roomev"><h2>${ic('calendar', 22)} ${esc(person(pid).display_name)}님과 함께 보는 일정</h2><div id="roomEv"><p class="empty">불러오는 중…</p></div>
     <div class="ev-acts"><button type="button" class="btn ghost" id="reCal">${ic('calendar', 15)} 캘린더 열기</button><span></span><button type="button" class="btn" id="reAdd">${ic('plus', 15)} 일정 추가</button></div></div>`, { onClose: () => { roomEvFor = null; } });
+  roomEvFor = pid; // 앞 창의 정리(onClose)가 끝난 뒤에 정한다
   $('#reAdd').addEventListener('click', () => openEventEditor({ partner: pid, tell: true }));
   $('#reCal').addEventListener('click', () => { closeModal(); setTab('garden'); setTimeout(() => $('#calCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200); });
   drawRoomEvents(true);
@@ -3148,7 +3276,11 @@ const safeLink = u => { const x = cleanUrl(String(u || '')); return x && /^https
 
 // 본문: 링크와 #해시태그
 function richText(text) {
-  const s = String(text || ''), tagify = t => esc(t).replace(TAG_RE, (m, g) => `<button type="button" class="hashtag" data-tag="${g}">#${g}</button>`);
+  const s = String(text || ''), tagify = t => {
+    let o = '', l = 0;
+    for (const m of t.matchAll(TAG_RE)) { o += esc(t.slice(l, m.index)) + `<button type="button" class="hashtag" data-tag="${esc(m[1])}">#${esc(m[1])}</button>`; l = m.index + m[0].length; }
+    return o + esc(t.slice(l));
+  };
   let out = '', last = 0;
   for (const m of s.matchAll(URL_RE)) {
     const href = cleanUrl(m[0]); if (!href) continue;
@@ -3236,7 +3368,7 @@ function postHTML(p) {
   const a = person(p.author), v = VIS[p.visibility] || VIS.all, long = p.body.length > 150 || p.body.split('\n').length > 4;
   return `<article class="card post ${p.media.length ? '' : 'text-only'}" data-post="${esc(p.id)}">
     <header class="post-head"><button type="button" class="ph-who" data-pa="author">${avatar(a)}<span><b>${esc(a.display_name)}${p.author === S.me.id ? '' : starMark(p.author)}${lockMark(p.author)}</b>
-      <small>${ago(p.created_at)}${p.edited_at ? ' · 수정됨' : ''} · <span class="vis vis-${p.visibility}" title="${v[2]}">${ic(v[1], 11)} ${v[0]}</span></small></span></button>
+      <small>${ago(p.created_at)}${p.edited_at ? ' · 수정됨' : ''} · <span class="vis vis-${VIS[p.visibility] ? p.visibility : 'all'}" title="${v[2]}">${ic(v[1], 11)} ${v[0]}</span></small></span></button>
       <button type="button" class="kebab" data-pa="more" aria-label="게시물 메뉴">${ic('more', 20)}</button></header>
     ${postMediaHTML(p)}
     <div class="post-acts">
@@ -3338,7 +3470,7 @@ async function postMenu(p) {
       : [{ v: 'report', label: '신고하기', html: menuIc('flag') }, ...(S.admin ? [{ v: 'adel', label: '관리자 권한으로 삭제', sub: '조치 기록에 남아요', html: menuIc('trash', null, 'danger') }] : [])]),
   ] });
   if (v === 'edit') editPost(p);
-  else if (v === 'vis') { const x = await pickVis(p.visibility); if (x && x !== p.visibility) { try { await api.editPost(p.id, { visibility: x }); p.visibility = x; rerenderPost(p); toast(`공개 범위를 <b>${VIS[x][0]}</b>(으)로 바꿨어요`, VIS[x][1]); } catch (ex) { toast(esc(ex.message || ex), 'alert'); } } }
+  else if (v === 'vis') { const x = await pickVis(p.visibility); if (x && x !== p.visibility) { try { await api.editPost(p.id, { visibility: x }); p.visibility = x; rerenderPost(p); toast(`공개 범위를 <b>${VIS[x][0]}</b>(으)로 바꿨어요`, VIS[x][1]); } catch (ex) { toast(esc(errText(ex)), 'alert'); } } }
   else if (v === 'profile') openProfileCard(p.author);
   else if (v === 'link') copyText(postLink(p.id), '게시물 링크를 복사했어요');
   else if (v === 'save') toggleSave(p);
@@ -3346,7 +3478,7 @@ async function postMenu(p) {
   else if (v === 'del' || v === 'adel') {
     if (!(await ask({ title: '게시물을 삭제할까요?', text: v === 'adel' ? `${n}님의 게시물을 관리자 권한으로 지워요. 조치 기록에 남아요.` : '삭제하면 되돌릴 수 없어요.', icon: 'trash', ok: '삭제', danger: true }))) return;
     try { await api.deletePost(p.id); forgetPost(p.id); if (modal.open && $('#postView')) closeModal(); toast('게시물을 삭제했어요', 'trash'); }
-    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }
 }
 function rerenderPost(p) {
@@ -3381,7 +3513,7 @@ function editPost(p) {
       if (text !== p.body) p.edited_at = new Date().toISOString();
       Object.assign(p, { body: text, visibility: vis, tags: [...new Set([...text.matchAll(TAG_RE)].map(m => m[1].toLowerCase()))] });
       closeModal(); rerenderPost(p); toast('고쳤어요', 'check');
-    } catch (ex) { $('#epErr', body).textContent = ex.message || ex; }
+    } catch (ex) { $('#epErr', body).textContent = errText(ex); }
   });
 }
 const visPickHTML = vis => Object.entries(VIS).map(([k, [n, icn, sub]]) => `<button type="button" class="vp ${vis === k ? 'on' : ''}" data-vis="${k}" role="radio" aria-checked="${vis === k}">
@@ -3422,7 +3554,7 @@ async function loadFeed(reset) {
     got.forEach(p => S.postMap.set(p.id, p));
     f.list.push(...got); f.more = got.length === FEED_PAGE; f.loaded = true;
     if (S.tab === 'feed') drawFeed(got, reset);
-  } catch (ex) { if (seq === f.seq) { f.more = false; f.err = ex.message || String(ex); } }
+  } catch (ex) { if (seq === f.seq) { f.more = false; f.err = errText(ex); } }
   finally { if (seq === f.seq) { f.loading = false; drawFeedMore(); } }
 }
 function shortTileHTML(p, i) {
@@ -3457,7 +3589,7 @@ async function searchTag() {
 }
 
 /* ---------- 추천 친구 ---------- */
-const recHidden = () => new Set(JSON.parse(localStorage.getItem('mg-rec-hide') || '[]'));
+const recHidden = () => { try { const v = JSON.parse(localStorage.getItem('mg-rec-hide') || '[]'); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } };
 function recs(n = 12) {
   const hide = recHidden(), mine = new Set(followingOf(S.me.id)), myH = new Set(hobbiesOf(S.profile));
   return others().filter(p => !iFollow(p.id) && !iRequested(p.id) && !hide.has(p.id)).map(p => {
@@ -3480,7 +3612,7 @@ function recStripHTML() {
 function bindRecs(root) {
   if (!root) return;
   $$('[data-rx]', root).forEach(b => b.addEventListener('click', () => {
-    const h = recHidden(); h.add(b.dataset.rx); localStorage.setItem('mg-rec-hide', JSON.stringify([...h].slice(-200)));
+    const h = recHidden(); h.add(b.dataset.rx); try { localStorage.setItem('mg-rec-hide', JSON.stringify([...h].slice(-200))); } catch { /* 저장소 없음 */ }
     b.closest('.rec').remove(); if (!$('.rec', root)) root.innerHTML = '';
   }));
   $$('[data-ru]', root).forEach(b => b.addEventListener('click', () => openProfileCard(b.dataset.ru)));
@@ -3567,7 +3699,7 @@ function openComposer(kind = 'post', st = null) {
     err('사진을 준비하는 중…');
     for (const f of files.slice(0, room)) {
       try { const r = await shrinkPhoto(f, 1600); st.photos.push({ ...r, url: URL.createObjectURL(r.blob) }); }
-      catch (ex) { toast(esc(`${f.name}: ${ex.message || ex}`), 'alert'); }
+      catch (ex) { toast(esc(`${f.name}: ${errText(ex)}`), 'alert'); }
     }
     again();
   });
@@ -3579,7 +3711,7 @@ function openComposer(kind = 'post', st = null) {
       const v = await readVideo(f);
       if (st.video) { URL.revokeObjectURL(st.video.url); if (st.video.posterUrl) URL.revokeObjectURL(st.video.posterUrl); }
       st.video = v; again();
-    } catch (ex) { err(ex.message || String(ex)); }
+    } catch (ex) { err(errText(ex)); }
   });
   $('#cNo', body).addEventListener('click', closeModal);
   $('#cGo', body).addEventListener('click', async () => {
@@ -3622,13 +3754,13 @@ async function openPost(id, { focus = false } = {}) {
   if (!p) { try { p = await api.post(id); } catch { p = null; } }
   if (!p) return toast('볼 수 없는 게시물이에요. 지워졌거나 공개 범위 밖이에요', 'lock');
   S.postMap.set(p.id, p);
-  pv = { p, comments: [], reply: null };
+  const cur = pv = { p, comments: [], reply: null };
   const body = openModal(`<div class="post-view" id="postView">${postHTML(p)}
     <div class="cmts" id="cmts"><div class="feed-loading"><i></i><i></i><i></i></div></div>
     <form class="cmt-form" id="cmtForm">
       <div class="cmt-reply" id="cmtReply" hidden></div>
       <div class="cmt-row">${avatar(S.profile)}<input class="input" id="cmtIn" maxlength="500" placeholder="댓글 달기…" autocomplete="off" aria-label="댓글"><button class="btn sm" id="cmtGo" aria-label="댓글 보내기">${ic('send', 15)}</button></div>
-    </form></div>`, { wide: true, onClose: () => { pv = null; $$('#postView video').forEach(v => v.pause()); } });
+    </form></div>`, { wide: true, onClose: () => { if (pv === cur) pv = null; $$('#postView video').forEach(v => v.pause()); } });
   const view = $('#postView', body);
   bindPosts(view); setupPosts(view);
   view.addEventListener('click', e => {
@@ -3690,54 +3822,65 @@ async function deleteComment(c) {
     const gone = new Set([c.id, ...pv.comments.filter(x => x.parent_id === c.id).map(x => x.id)]);
     pv.comments = pv.comments.filter(x => !gone.has(x.id)); pv.p.comments = Math.max(0, (pv.p.comments || 0) - gone.size);
     syncPost(pv.p); drawComments(); toast('댓글을 지웠어요', 'trash');
-  } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  } catch (ex) { toast(esc(errText(ex)), 'alert'); }
 }
 async function openLikers(p) {
   const body = openModal(`<h2>${ic('heart', 22, '#f0739a')} 좋아요</h2><div class="fl-list" id="lkList"><div class="feed-loading"><i></i><i></i><i></i></div></div>`);
+  const box = $('#lkList', body);
   try {
     const rows = (await api.likers(p.id)).filter(r => !isBlocked(r.user_id));
-    const box = $('#lkList', body); if (!box) return;
+    if (!box.isConnected) return; // 그사이 창이 바뀌었다
     box.innerHTML = rows.length ? rows.map(r => { const u = person(r.user_id); return `<div class="fl-row">${avatar(u)}<span class="fl-name"><b>${esc(r.user_id === S.me.id ? u.display_name + ' (나)' : u.display_name)}</b>${lockMark(r.user_id)}<small>${esc(u.bio || '')}</small></span>${r.user_id === S.me.id ? '' : followBtn(r.user_id)}</div>`; }).join('')
       : '<p class="empty">아직 좋아요가 없어요</p>';
     bindFollowBtns(box);
-  } catch { $('#lkList', body).innerHTML = '<p class="empty">불러오지 못했어요</p>'; }
+  } catch { if (box.isConnected) box.innerHTML = '<p class="empty">불러오지 못했어요</p>'; }
 }
 async function openTag(tag) {
   tag = String(tag).toLowerCase();
   const body = openModal(`<h2 class="tag-h">#${esc(tag)}</h2><p class="sub" id="tgSub">게시물을 찾는 중…</p><div id="tgGrid"></div>`, { wide: true });
+  const sub = $('#tgSub', body);
   try {
     const list = await api.feed({ mode: 'tag', tag, limit: 60 });
     list.forEach(p => S.postMap.set(p.id, p));
-    $('#tgSub', body).textContent = list.length ? `내가 볼 수 있는 게시물 ${list.length}개${list.length === 60 ? '+' : ''}` : '아직 이 해시태그로 올린 게시물이 없어요';
-    $('#tgGrid', body).innerHTML = gridHTML(list); bindGrid($('#tgGrid', body), list); fillMedia(body);
-  } catch { $('#tgSub', body).textContent = '불러오지 못했어요'; }
+    if (!sub.isConnected) return; // 그사이 창이 바뀌었다
+    sub.textContent = list.length ? `내가 볼 수 있는 게시물 ${list.length}개${list.length === 60 ? '+' : ''}` : '아직 이 해시태그로 올린 게시물이 없어요';
+    $('#tgGrid', body).innerHTML = gridHTML(list); bindGrid($('#tgGrid', body), list, () => openTag(tag)); fillMedia(body);
+  } catch { if (sub.isConnected) sub.textContent = '불러오지 못했어요'; }
 }
 function gridHTML(list) {
   if (!list.length) return '';
   return `<div class="pgrid">${list.map(p => {
     const src = p.kind === 'short' ? p.poster : p.media[0];
-    return `<button type="button" class="pg-tile ${p.kind}" data-open="${esc(p.id)}" aria-label="${esc(person(p.author).display_name)}님의 ${p.kind === 'short' ? '숏폼' : '게시물'}">
+    return `<button type="button" class="pg-tile ${p.kind === 'short' ? 'short' : 'post'}" data-open="${esc(p.id)}" aria-label="${esc(person(p.author).display_name)}님의 ${p.kind === 'short' ? '숏폼' : '게시물'}">
       ${src ? `<img data-src="${esc(src)}" alt="" loading="lazy" decoding="async">` : p.kind === 'short' ? `<video data-src="${esc(p.media[0])}" muted playsinline preload="metadata"></video>` : `<span class="pg-text">${esc(p.body.slice(0, 80))}</span>`}
       ${p.kind === 'short' ? `<span class="pg-badge">${ic('play', 13, '#fff')}${p.duration ? fmtDur(p.duration) : ''}</span>` : p.media.length > 1 ? `<span class="pg-badge">${ic('layers', 13, '#fff')}</span>` : ''}
       ${p.visibility !== 'all' ? `<span class="pg-vis">${ic(VIS[p.visibility][1], 11, '#fff')}</span>` : ''}
       <span class="pg-hover">${ic('heart', 14, '#fff')} ${p.likes || 0} &nbsp; ${ic('chat', 14, '#fff')} ${p.comments || 0}</span></button>`;
   }).join('')}</div>`;
 }
-function bindGrid(root, list) {
+function bindGrid(root, list, back = null) {
   root.addEventListener('click', e => {
     const t = e.target.closest('[data-open]'); if (!t) return;
     const p = S.postMap.get(t.dataset.open); if (!p) return;
     const all = Array.isArray(list) ? list : list.filter(() => true);
-    if (p.kind === 'short') { const s = all.filter(x => x.kind === 'short'); openShorts(s, Math.max(0, s.indexOf(p))); } else openPost(p.id);
+    if (p.kind === 'short') {
+      const s = all.filter(x => x.kind === 'short');
+      // 창은 화면 맨 위 층이라 숏폼 보기가 그 뒤에 가려진다: 창을 닫고 열고, 숏폼을 닫으면 back 으로 창을 다시 연다
+      const inModal = modal.open && !!root.closest('#modal');
+      if (inModal) closeModal();
+      openShorts(s, Math.max(0, s.indexOf(p)), inModal ? back : null);
+    } else openPost(p.id);
   });
 }
 
 /* ---------- 숏폼 전체 화면 ---------- */
 let shortsMuted = false;
-function openShorts(list, start = 0) {
+let shortsBack = null; // 숏폼을 닫으면 다시 열 창 (프로필·해시태그 창에서 열었을 때)
+function openShorts(list, start = 0, back = null) {
   if (!list.length) return;
   list.forEach(p => S.postMap.set(p.id, p));
   closeShorts();
+  shortsBack = back;
   const wrap = document.createElement('div');
   wrap.className = 'shorts-view'; wrap.id = 'shortsView'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-label', '숏폼');
   wrap.innerHTML = `<button type="button" class="sv-close" id="svClose" aria-label="닫기">${ic('x', 22, '#fff')}</button>
@@ -3790,25 +3933,28 @@ function openShorts(list, start = 0) {
     const p = S.postMap.get(s.dataset.post); if (p && !p.liked) toggleLike(p, $('.sv-like', s));
     burst(['heart', 'heart', 'sparkle'], e.clientX, e.clientY, 12, 110);
   });
-  $('#svClose', wrap).addEventListener('click', closeShorts);
+  $('#svClose', wrap).addEventListener('click', () => closeShorts(true));
   $('#svMute', wrap).addEventListener('click', () => {
     shortsMuted = !shortsMuted; $('#svMute', wrap).innerHTML = ic(shortsMuted ? 'mute' : 'volume', 20, '#fff');
     $$('.sv-item video', wrap).forEach(v => { v.muted = shortsMuted; });
   });
   wrap._key = e => {
     if (modal.open) return;
-    if (e.key === 'Escape') closeShorts();
+    if (e.key === 'Escape') closeShorts(true);
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); track.scrollBy({ top: (e.key === 'ArrowDown' ? 1 : -1) * track.clientHeight, behavior: 'smooth' }); }
   };
   addEventListener('keydown', wrap._key);
   $('#svClose', wrap).focus();
 }
-function closeShorts() {
+// goBack: 사용자가 닫았을 때(닫기·뒤로·Esc) 숏폼을 열었던 창으로 돌아간다
+function closeShorts(goBack = false) {
   const w = $('#shortsView'); if (!w) return;
+  const back = shortsBack; shortsBack = null;
   w._obs?.disconnect(); w._near?.disconnect(); removeEventListener('keydown', w._key);
   $$('video', w).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   w.remove(); if (!modal.open) unlockScroll();
   snowFx.wake();
+  if (goBack && back && !modal.open) back();
 }
 
 /* ---------- 알림함 ---------- */
@@ -3829,8 +3975,8 @@ function eventNotifText(n) {
 }
 let nfOpen = null; // 알림함을 열었을 때 새 알림이던 것들
 function openNotifs() {
-  nfOpen = new Set(S.notifs.filter(n => !n.read_at).map(n => n.id));
-  openModal(`<div class="notif-wrap"><h2>${ic('bell', 22)} 알림</h2><div id="nfBody"></div></div>`, { onClose: () => { nfOpen = null; } });
+  const cur = nfOpen = new Set(S.notifs.filter(n => !n.read_at).map(n => n.id));
+  openModal(`<div class="notif-wrap"><h2>${ic('bell', 22)} 알림</h2><div id="nfBody"></div></div>`, { onClose: () => { if (nfOpen === cur) nfOpen = null; } });
   drawNotifs();
   if (nfOpen.size) {
     const now = new Date().toISOString();
@@ -3850,7 +3996,7 @@ function notifRow(n) {
   const a = person(n.actor), [icn, txt] = NOTIF[n.kind] || ['bell', ''];
   const action = n.kind === 'follow' || n.kind === 'follow_accept' ? followBtn(n.actor) : n.post_id ? `<span class="nf-go">${ic('chevron', 15)}</span>` : '';
   return `<div class="nf-row ${nfOpen?.has(n.id) ? 'new' : ''}" data-nf="${esc(n.id)}">
-    <button type="button" class="nf-av" data-nu="${esc(n.actor)}" aria-label="${esc(a.display_name)}님 프로필">${avatar(a)}<span class="nf-ic k-${n.kind}">${ic(icn, 11, '#fff')}</span></button>
+    <button type="button" class="nf-av" data-nu="${esc(n.actor)}" aria-label="${esc(a.display_name)}님 프로필">${avatar(a)}<span class="nf-ic k-${esc(n.kind)}">${ic(icn, 11, '#fff')}</span></button>
     <button type="button" class="nf-txt" ${n.post_id ? `data-np="${esc(n.post_id)}"` : n.kind === 'crush' ? 'data-ncr="1"' : `data-nu="${esc(n.actor)}"`}><span><b>${esc(a.display_name)}</b>${txt}${n.comment?.body ? `<q>${esc(n.comment.body.slice(0, 60))}</q>` : ''}</span><small>${ago(n.created_at)}</small></button>
     ${action}</div>`;
 }
@@ -3888,7 +4034,7 @@ async function answerRequest(id, accept) {
     S.reqs = S.reqs.filter(r => !(r.requester === id && r.target === S.me.id));
     S.notifs = S.notifs.filter(x => !(x.kind === 'follow_request' && x.actor === id));
     renderBadges(); drawNotifs(); refreshFriends();
-  } catch (ex) { toast(esc(ex.message || ex), 'alert'); reloadReqs(); }
+  } catch (ex) { toast(esc(errText(ex)), 'alert'); reloadReqs(); }
 }
 function onNotification(n) {
   if (!n || isBlocked(n.actor) || S.notifs.some(x => x.id === n.id)) return;
@@ -3920,7 +4066,7 @@ const ADMIN_STATUS = { active: ['이용 중', 'ok'], guardian_pending: ['동의 
 const REPORT_STATUS = [['open', '접수'], ['reviewing', '확인 중'], ['closed', '처리 완료']];
 const ADMIN_ACTIONS = { grant_admin: '관리자 지정', revoke_admin: '관리자 해제', unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', delete_post: '게시물 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
 let adminState = { tab: 'reports', q: '', all: false, blockUser: null };
-const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${t}</span>`; };
+const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${esc(t)}</span>`; };
 async function openAdmin(tab = adminState.tab) {
   if (!S.admin) return;
   adminState.tab = tab;
@@ -3933,14 +4079,14 @@ async function openAdmin(tab = adminState.tab) {
     const box = $('#adStats', body); if (!box) return;
     box.innerHTML = [['회원', st.members], ['오늘 접속', st.seen_today], ['동의 대기', st.pending], ['정지', st.suspended], ['열린 신고', st.reports_open], ['편지', st.letters], ['메시지', st.messages], ['단톡방', st.groups]]
       .map(([n, v]) => `<div><b>${Number(v) || 0}</b><small>${n}</small></div>`).join('');
-  }).catch(ex => { $('#adBody', body).innerHTML = `<p class="err">${esc(ex.message || ex)}</p>`; });
+  }).catch(ex => { $('#adBody', body).innerHTML = `<p class="err">${esc(errText(ex))}</p>`; });
   const out = $('#adBody', body);
   try {
     if (tab === 'reports') await drawAdminReports(out);
     else if (tab === 'users') await drawAdminUsers(out);
     else if (tab === 'blocks') await drawAdminBlocks(out);
     else await drawAdminLog(out);
-  } catch (ex) { out.innerHTML = `<p class="err">불러오지 못했어요: ${esc(ex.message || ex)}</p>`; }
+  } catch (ex) { out.innerHTML = `<p class="err">불러오지 못했어요: ${esc(errText(ex))}</p>`; }
 }
 async function adminStatus(u, name, st) {
   const susp = st === 'suspended';
@@ -3949,7 +4095,7 @@ async function adminStatus(u, name, st) {
     input: { value: '', placeholder: susp ? '예) 스팸 반복 (신고 r1)' : '메모 (선택)' } });
   if (note === null) return false;
   try { await api.adminSetStatus(u, st, note.trim().slice(0, 300)); toast(susp ? `${esc(name)}님을 정지했어요` : `${esc(name)}님의 이용을 허락했어요`, susp ? 'ban' : 'check'); refreshPeople().catch(() => {}); return true; }
-  catch (ex) { toast('바꾸지 못했어요: ' + esc(ex.message || ex), 'alert'); return false; }
+  catch (ex) { toast('바꾸지 못했어요: ' + esc(errText(ex)), 'alert'); return false; }
 }
 async function drawAdminReports(out) {
   const list = await api.adminReports(adminState.all);
@@ -3960,7 +4106,7 @@ async function drawAdminReports(out) {
       ${e.id && !e.deleted ? `<button type="button" class="mini" data-delmsg="${esc(e.id)}" title="이 메시지 지우기" aria-label="이 메시지 지우기">${ic('trash', 14, '#d6456e')}</button>` : e.deleted ? '<small>지움</small>' : ''}</li>`;
   };
   out.innerHTML = `<label class="check admin-all"><input type="checkbox" id="adAll" ${adminState.all ? 'checked' : ''}> 처리 완료된 신고도 보기</label>
-    ${list.length ? `<ul class="admin-list">${list.map(r => `<li class="rep-item ${r.status}">
+    ${list.length ? `<ul class="admin-list">${list.map(r => `<li class="rep-item ${esc(r.status)}">
       <div class="ri-head"><b>${esc(reason(r.reason))}</b><span class="st-badge ${r.status === 'closed' ? 'ok' : r.status === 'reviewing' ? 'wait' : 'bad'}">${(REPORT_STATUS.find(x => x[0] === r.status) || ['', r.status])[1]}</span><time>${esc(ago(r.created_at))}</time></div>
       <p class="ri-who">${esc(r.reporter_name || '탈퇴한 회원')} → <b>${esc(r.target_name || '탈퇴한 회원')}</b> ${r.target_status ? stBadge(r.target_status) : ''}</p>
       ${r.detail ? `<p class="ri-detail">${esc(r.detail)}</p>` : ''}
@@ -3972,13 +4118,13 @@ async function drawAdminReports(out) {
       </div></li>`).join('')}</ul>` : `<p class="empty">${adminState.all ? '신고가 없어요' : '처리할 신고가 없어요'}</p>`}`;
   $('#adAll', out).addEventListener('change', e => { adminState.all = e.target.checked; drawAdminReports(out); });
   $$('[data-rst]', out).forEach(b => b.addEventListener('click', async () => {
-    try { await api.adminReportSet(b.dataset.rid, b.dataset.rst); drawAdminReports(out); } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    try { await api.adminReportSet(b.dataset.rid, b.dataset.rst); drawAdminReports(out); } catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }));
   $$('[data-ust]', out).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) drawAdminReports(out); }));
   $$('[data-delmsg]', out).forEach(b => b.addEventListener('click', async () => {
     if (!(await ask({ title: '이 메시지를 지울까요?', text: '대화한 사람들 화면에서도 사라져요. 신고의 대화 사본은 남아요.', icon: 'trash', ok: '지우기', danger: true }))) return;
     try { await api.adminDeleteMessage(b.dataset.delmsg); b.closest('li').classList.add('gone'); b.outerHTML = '<small>지움</small>'; toast('메시지를 지웠어요', 'trash'); }
-    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }));
 }
 async function drawAdminUsers(out) {
@@ -4002,12 +4148,12 @@ async function drawAdminUsers(out) {
       if (!(await ask({ title: `${b.dataset.uname}님을 관리자로 정할까요?`, icon: 'lock', ok: '관리자로 정하기',
         text: '· 신고 처리, 이용 정지, 차단 해제, 관리자 지정을 할 수 있게 돼요\n· 그 사람을 차단해 둔 기록은 풀리고, 앞으로 아무도 차단할 수 없어요\n· 다음에 들어오면 관리자가 되었다고 알려 줘요' }))) return;
       try { await api.adminGrant(b.dataset.grant); S.admins = new Set(await api.adminIds()); toast(`${esc(b.dataset.uname)}님을 관리자로 정했어요`, 'lock'); draw(); }
-      catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+      catch (ex) { toast(esc(errText(ex)), 'alert'); }
     }));
     $$('[data-revoke]', box).forEach(b => b.addEventListener('click', async () => {
       if (!(await ask({ title: `${b.dataset.uname}님의 관리자 권한을 해제할까요?`, icon: 'lock', ok: '해제', danger: true, text: '관리자 메뉴를 더는 쓸 수 없게 돼요. 기록에 남아요.' }))) return;
       try { await api.adminRevoke(b.dataset.revoke); S.admins = new Set(await api.adminIds()); toast('관리자 권한을 해제했어요', 'check'); draw(); }
-      catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+      catch (ex) { toast(esc(errText(ex)), 'alert'); }
     }));
     $$('[data-ublocks]', box).forEach(b => b.addEventListener('click', () => { adminState.blockUser = { id: b.dataset.ublocks, name: b.dataset.uname }; openAdmin('blocks'); }));
     $$('[data-ust]', box).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) draw(); }));
@@ -4031,11 +4177,11 @@ async function drawAdminBlocks(out) {
       // 내가 한 차단이면 내 화면에도 바로 반영
       if (b.dataset.ub === S.me.id) { S.blocked.delete(b.dataset.ubd); render(); renderSidebar(); }
       toast('차단을 풀었어요', 'check'); drawAdminBlocks(out);
-    } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    } catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }));
   $$('[data-unban]', out).forEach(b => b.addEventListener('click', async () => {
     if (!(await ask({ title: '다시 가입할 수 있게 할까요?', text: '이 Google 계정으로 다시 가입할 수 있게 돼요.', icon: 'check', ok: '허용' }))) return;
-    try { await api.adminUnban(b.dataset.unban); toast('재가입을 허용했어요', 'check'); drawAdminBlocks(out); } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    try { await api.adminUnban(b.dataset.unban); toast('재가입을 허용했어요', 'check'); drawAdminBlocks(out); } catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }));
 }
 async function drawAdminLog(out) {
@@ -4113,7 +4259,7 @@ function openProfileCard(id, tab = null) {
     p.location && `<span>${ic('pin', 14)} ${esc(p.location)}</span>`, p.job && `<span>${ic('briefcase', 14)} ${esc(p.job)}</span>`,
     link && `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer nofollow ugc">${ic('link', 14)} ${esc(link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 40))}</a>`,
     days && `<span>${ic('calendar', 14)} 정원에 온 지 ${days.toLocaleString('ko-KR')}일</span>`].filter(Boolean);
-  pcState = { id, tab: tab || 'posts', lists: {} };
+  const st = pcState = { id, tab: tab || 'posts', lists: {} };
   const body = openModal(`<div class="pcard">
     <div class="pcard-cover" style="${coverCSS(p)}"></div>
     <div class="pcard-top">${avatar(p, 'huge')}<div class="pcard-name"><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}${p.is_private ? `<span class="lock-mark big" title="비공개 계정">${ic('lock', 13)}</span>` : ''}</h2>${opTag(id)}${moodChip(id)}${!me && followsMe(id) ? '<span class="f-tag">나를 팔로우해요</span>' : ''}</div></div>
@@ -4131,7 +4277,7 @@ function openProfileCard(id, tab = null) {
       .map(([k, n, icn]) => `<button type="button" role="tab" data-pt="${k}" aria-label="${n}">${ic(icn, 17)}<span>${n}</span></button>`).join('')}</div>
     <div class="pcard-tab" id="pcTab"></div>
     <div class="pcard-id"><span>${ic('idcard', 14)} ID</span><code>${esc(id)}</code><button type="button" class="link-btn" id="pcCopy">복사</button></div>
-  </div>`, { wide: true, onClose: () => { pcState = null; } });
+  </div>`, { wide: true, onClose: () => { if (pcState === st) pcState = null; } });
   const card = $('.pcard', body);
   $('#pcCopy', body).addEventListener('click', () => copyText(id, 'ID를 복사했어요'));
   $$('[data-pfl]', body).forEach(b => b.addEventListener('click', () => openFollowList(id, b.dataset.pfl)));
@@ -4149,7 +4295,7 @@ function openProfileCard(id, tab = null) {
     else if (a === 'more') friendMenu(id, b);
     else if (a === 'more-posts') loadProfileTab(true);
   });
-  bindGrid($('#pcTab', body), { filter: f => (pcState?.lists[pcState.tab] || []).filter(f) });
+  bindGrid($('#pcTab', body), { filter: f => (st.lists[st.tab]?.items || []).filter(f) }, () => openProfileCard(id, st.tab)); // 탭 목록은 { items, more }
   api.postCounts(id).then(c => { S.counts.set(id, c); const b = $('[data-pcount]', body); if (b && pcState?.id === id) b.textContent = c.posts + c.shorts; }).catch(() => {});
   drawProfileTab();
 }
@@ -4223,17 +4369,17 @@ function openTasteEditor() {
       S.profile = await api.updateProfile({ fav_song: $('#tSong', body).value.trim() || null, hobbies: hob, tastes });
       S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile });
       render(); openProfileCard(S.me.id); toast('취향 카드를 저장했어요', 'music');
-    } catch (ex) { $('#tErr', body).textContent = '저장하지 못했어요: ' + (ex.message || ex); }
+    } catch (ex) { $('#tErr', body).textContent = '저장하지 못했어요: ' + errText(ex); }
   });
 }
 
 let flState = null;
 function openFollowList(id, tab = 'followers') {
-  flState = { id, tab };
+  const st = flState = { id, tab };
   const who = id === S.me.id ? '나' : person(id).display_name;
   const body = openModal(`<h2>${ic('users', 22)} ${esc(who)}${id === S.me.id ? '의' : '님의'} 친구</h2>
     <div class="seg" id="flSeg" style="margin:4px 0 12px"><button type="button" data-flt="followers">팔로워</button><button type="button" data-flt="following">팔로잉</button></div>
-    <div id="flList" class="fl-list"></div>`, { onClose: () => { flState = null; } });
+    <div id="flList" class="fl-list"></div>`, { onClose: () => { if (flState === st) flState = null; } });
   $$('[data-flt]', body).forEach(b => b.addEventListener('click', () => { flState.tab = b.dataset.flt; drawFollowList(); }));
   drawFollowList();
 }
@@ -4254,7 +4400,7 @@ async function inviteLink() {
 async function shareInvite(how) {
   if (!isActive()) return toast(notActiveMsg('친구를 초대할'), 'moon');
   let url;
-  try { url = await inviteLink(); } catch (ex) { return toast('초대 링크를 만들지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+  try { url = await inviteLink(); } catch (ex) { return toast('초대 링크를 만들지 못했어요: ' + esc(errText(ex)), 'alert'); }
   if (how === 'share' && navigator.share) {
     try { await navigator.share({ title: 'Memory Garden', text: '겨울 편지 정원에서 같이 편지 주고받자!', url }); } catch { /* 공유 취소 */ }
     return;
@@ -4274,7 +4420,7 @@ function useStoredInvite() {
     reloadSocial();
     setTimeout(() => toast(r.r_new ? `<b>${esc(r.r_name)}</b>님의 초대로 왔어요. 서로 팔로우했어요` : `<b>${esc(r.r_name)}</b>님과 서로 팔로우했어요`, 'userPlus', () => setTab('friends')), 900);
   }).catch(ex => {
-    const m = ex.message || String(ex);
+    const m = errText(ex);
     if (/올바르지|내 초대/.test(m)) forget(); // 다시 해도 안 되는 경우만 잊는다
     if (!/내 초대/.test(m)) toast('초대 링크를 쓰지 못했어요: ' + esc(m), 'alert');
   });
@@ -4284,7 +4430,6 @@ function useStoredInvite() {
 // 친구의 방명록에 짧은 글을 남긴다. 정원의 모든 친구가 볼 수 있고, 쓴 사람과 방명록 주인이 지울 수 있다.
 let gbOwner = null, gbList = [];
 async function openGuestbook(owner) {
-  gbOwner = owner; gbList = [];
   const mine = owner === S.me.id, p = person(owner);
   const canWrite = !mine && !isBlocked(owner);
   const body = openModal(`
@@ -4295,6 +4440,7 @@ async function openGuestbook(owner) {
         <div class="gb-form-foot"><small id="gbCount">0 / 200</small><button class="btn sm" id="gbSend" disabled>${ic('pen', 14)} 남기기</button></div>
       </form>` : ''}
     <div class="gb-list" id="gbList"><p class="empty">불러오는 중…</p></div>`, { onClose: () => { gbOwner = null; } });
+  gbOwner = owner; gbList = []; // 앞 창의 정리(onClose)가 끝난 뒤에 정한다
   const t = $('#gbText', body), send = $('#gbSend', body);
   t?.addEventListener('input', () => { $('#gbCount', body).textContent = `${t.value.length} / 200`; send.disabled = !t.value.trim(); });
   $('#gbForm', body)?.addEventListener('submit', async e => {
@@ -4303,12 +4449,17 @@ async function openGuestbook(owner) {
     send.disabled = true;
     try {
       const row = await api.guestbookWrite(owner, v);
+      toast(`<b>${esc(p.display_name)}</b>님 방명록에 남겼어요`, 'notebook');
+      if (gbOwner !== owner || !t.isConnected) return; // 그사이 창이 바뀌었다
       gbList.unshift(row); t.value = ''; $('#gbCount', body).textContent = '0 / 200';
-      drawGuestbook(); toast(`<b>${esc(p.display_name)}</b>님 방명록에 남겼어요`, 'notebook');
+      drawGuestbook();
     } catch (ex) { toast('남기지 못했어요: ' + esc(sendErr(ex)), 'alert'); send.disabled = false; }
   });
-  try { gbList = await api.guestbook(owner); } catch (ex) { gbList = []; toast('방명록을 불러오지 못했어요', 'alert'); }
-  if (mine) { S.gb = gbList.slice(); if (S.tab === 'garden') renderGarden(); }
+  let list = null;
+  try { list = await api.guestbook(owner); } catch { toast('방명록을 불러오지 못했어요', 'alert'); }
+  if (list && mine) { S.gb = list.slice(); if (S.tab === 'garden') renderGarden(); }
+  if (gbOwner !== owner) return; // 불러오는 사이 창을 닫았거나 다른 방명록을 열었다: 그 창에 그리지 않는다
+  gbList = list || [];
   drawGuestbook();
 }
 function drawGuestbook() {
@@ -4328,7 +4479,7 @@ function drawGuestbook() {
       gbList = gbList.filter(g => g.id !== b.dataset.gbdel);
       if (gbOwner === S.me.id) { S.gb = gbList.slice(); if (S.tab === 'garden') renderGarden(); }
       drawGuestbook();
-    } catch (ex) { toast('지우지 못했어요: ' + esc(ex.message || ex), 'alert'); }
+    } catch (ex) { toast('지우지 못했어요: ' + esc(errText(ex)), 'alert'); }
   }));
   $$('[data-gbblock]', box).forEach(b => b.addEventListener('click', async () => {
     if (await blockUser(b.dataset.gbblock)) { gbList = gbList.filter(g => g.author !== b.dataset.gbblock); drawGuestbook(); }
@@ -4430,7 +4581,7 @@ function openMe(draft = null) {
     const f = await pickPhoto(); if (!f) return openMe(d);
     openMe(d); $('#mErr').textContent = '사진을 올리는 중…';
     try { await setPhoto(await api.uploadAvatar(await squareImage(f), 'me')); toast('프로필 사진을 바꿨어요', 'camera'); }
-    catch (ex) { $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); }
+    catch (ex) { $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + errText(ex); }
   };
   const change = () => {
     keep();
@@ -4438,7 +4589,7 @@ function openMe(draft = null) {
       if (v === undefined) return openMe(d);
       if (v === 'upload') return upload();
       setPhoto(v === 'google' ? googlePhoto() : v).then(() => toast('프로필 사진을 바꿨어요', 'camera'))
-        .catch(ex => { openMe(d); $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); });
+        .catch(ex => { openMe(d); $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + errText(ex); });
     } });
   };
   $('#mPhoto', body).addEventListener('click', change);
@@ -4474,7 +4625,7 @@ function openMe(draft = null) {
         birthday: d.bm && d.bd ? `${pad2(d.bm)}-${pad2(d.bd)}` : null, location: d.loc.trim() || null, job: d.job.trim() || null, link: link || null, is_private: d.priv });
       if (turnOff) { reloadReqs(); reloadSocial(); }
       S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile }); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
-    } catch (ex) { $('#mErr', body).textContent = ex.message; }
+    } catch (ex) { $('#mErr', body).textContent = errText(ex); }
   });
   $('#mSet', body).addEventListener('click', () => { closeModal(); setTab('settings'); });
   $('#mOut', body).addEventListener('click', signOutNow);
@@ -4517,7 +4668,7 @@ function openMultiEditor(mp) {
           const f = await pickPhoto(); draw(); if (!f) return;
           $('#xErr').textContent = '사진을 올리는 중…';
           try { draft.avatar_url = await api.uploadAvatar(await squareImage(f), 'multi'); draw(); }
-          catch (ex) { $('#xErr').textContent = '사진을 올리지 못했어요: ' + (ex.message || ex); }
+          catch (ex) { $('#xErr').textContent = '사진을 올리지 못했어요: ' + errText(ex); }
           return;
         }
         if (v !== undefined) draft.avatar_url = v;
@@ -4533,7 +4684,7 @@ function openMultiEditor(mp) {
         await api.deleteMulti(draft.id);
         if (myUpload(mp?.avatar_url)) api.removeAvatar(mp.avatar_url).catch(() => {});
         S.multi = await api.multi(); openMe(); toast('멀티프로필을 삭제했어요', 'trash'); refreshFriends();
-      } catch (ex) { $('#xErr', body).textContent = ex.message; }
+      } catch (ex) { $('#xErr', body).textContent = errText(ex); }
     });
     $('#xSave', body).addEventListener('click', async e => {
       keep();
@@ -4544,7 +4695,7 @@ function openMultiEditor(mp) {
         await api.saveMulti({ ...draft, display_name: name, bio: draft.bio.trim() }, [...chosen]);
         if (mp && myUpload(mp.avatar_url) && mp.avatar_url !== draft.avatar_url) api.removeAvatar(mp.avatar_url).catch(() => {});
         S.multi = await api.multi(); openMe(); toast('멀티프로필을 저장했어요', 'layers'); refreshFriends();
-      } catch (ex) { e.currentTarget.disabled = false; $('#xErr', body).textContent = '저장하지 못했어요: ' + (ex.message || ex); }
+      } catch (ex) { e.currentTarget.disabled = false; $('#xErr', body).textContent = '저장하지 못했어요: ' + errText(ex); }
     });
   };
   draw();
@@ -4760,7 +4911,7 @@ async function start() {
     setTab(location.hash.slice(1) || 'garden', false);
     renderSidebar();
     { const u = new URL(location.href), pid = u.searchParams.get('post');
-      if (pid) { u.searchParams.delete('post'); history.replaceState(null, '', u.pathname + u.search + u.hash); setTimeout(() => openPost(pid), 600); } }
+      if (pid) { u.searchParams.delete('post'); history.replaceState(null, '', u.pathname + u.search + u.hash); if (UUID_RE.test(pid) || api.demo) setTimeout(() => openPost(pid), 600); else toast('게시물 주소가 올바르지 않아요', 'alert'); } }
     goLive().catch(e => console.warn('realtime', e));
     if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
@@ -4770,7 +4921,7 @@ async function start() {
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
     console.error(e);
-    toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(e.message || e) + '</small>', 'alert');
+    toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(errText(e)) + '</small>', 'alert');
   }
 }
 const sortLetters = list => list.sort((a, b) => new Date(at(b)) - new Date(at(a)));
@@ -4822,7 +4973,7 @@ async function init() {
   const nyT = +new URLSearchParams(location.search).get('ny');
   if (demo && nyT > 0) S.nyTest = Date.now() + nyT * 1000;
   try { api = demo ? createDemoApi() : await createSupabaseApi(); }
-  catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(e.message), 'alert'); return; }
+  catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(errText(e)), 'alert'); return; }
   S.me = await api.session();
   api.onAuth(u => {
     if (u && !S.started) { S.me = u; start(); }
@@ -4835,7 +4986,7 @@ async function init() {
     gb.addEventListener('click', async () => {
       gb.disabled = true;
       const { error } = (await api.signIn()) || {};
-      if (error) { gb.disabled = false; toast('로그인하지 못했어요: ' + esc(error.message), 'alert'); }
+      if (error) { gb.disabled = false; toast('로그인하지 못했어요: ' + esc(errText(error)), 'alert'); }
     });
   }
 }

@@ -2,6 +2,7 @@
 import { CONFIG } from './config.js';
 
 const LCOLS = 'id,sender_id,recipient_id,kind,body,style,created_at,read_at,deliver_at,delivered,ink_v:ink->v';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const pairTopic = (a, b) => 'mg-dm:' + [a, b].sort().join('_');
 
 /* ---------------- Supabase ---------------- */
@@ -134,6 +135,7 @@ export async function createSupabaseApi() {
     async invitedCount() { const { count, error } = await sb.from('mg_invited').select('invitee', { count: 'exact', head: true }).eq('inviter', me.id); if (error) throw error; return count || 0; },
     async useInvite(code) { const r = ok(await sb.rpc('mg_use_invite', { p_code: code })); return r?.[0] || null; },
     async messagesWith(partner, before) {
+      if (!UUID.test(partner)) return []; // 필터 문자열에 들어가므로 UUID 만
       let q = sb.from('mg_messages').select('*')
         .or(`and(sender_id.eq.${me.id},recipient_id.eq.${partner}),and(sender_id.eq.${partner},recipient_id.eq.${me.id})`)
         .order('created_at', { ascending: false }).limit(60);
@@ -651,7 +653,8 @@ export function createDemoApi() {
     markLeft() {},
     async uploadChat(folder, blob) { return wait(URL.createObjectURL(blob), 400); },
     async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },
-    async chatFileUrl(path) { return path.startsWith('blob:') ? path : 'data:application/octet-stream;base64,' + btoa('Memory Garden demo file'); },
+    // 미리보기 파일: data: 주소는 보안 정책(CSP)이 재생을 막으므로 blob: 주소로
+    async chatFileUrl(path) { return path.startsWith('blob:') ? path : URL.createObjectURL(new Blob(['Memory Garden demo file'], { type: 'application/octet-stream' })); },
     async removeChatFile() {},
     async dmTimers() { return [...timers].map(([partner, ttl]) => ({ partner, ttl, set_by: 'me' })); },
     async setDmTimer(p, ttl) {

@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-vM0oM5m35N3TDLekLRLohkLOJVnwdmD0XMHxEhPl8H8='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://dbneonomwrqwlbitwdtr.supabase.co https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; media-src 'self' blob: https://dbneonomwrqwlbitwdtr.supabase.co; connect-src 'self' https://dbneonomwrqwlbitwdtr.supabase.co wss://dbneonomwrqwlbitwdtr.supabase.co https://api.open-meteo.com; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="same-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Memory Garden · 겨울 편지 정원</title>
   <meta name="description" content="2026년의 끝, 고마운 사람에게 편지와 꽃, 무지개, 하트를 보내는 겨울 편지 정원">
@@ -17,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
-  <script>try{var st=JSON.parse(localStorage.getItem('mg-settings')||'{}'),t=st.theme,n=navigator,c=n.connection;if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');if(st.perf==='save'||(st.perf!=='full'&&(matchMedia('(pointer: coarse)').matches||(n.deviceMemory||8)<=2||(n.hardwareConcurrency||8)<=2||(c&&c.saveData)||matchMedia('(prefers-reduced-motion: reduce)').matches)))document.documentElement.classList.add('lite')}catch(e){}</script>
+  <script>/*frame*/try{if(top!==self)top.location.href}catch(e){document.documentElement.classList.add('framed')}/*/frame*/try{var st=JSON.parse(localStorage.getItem('mg-settings')||'{}'),t=st.theme,n=navigator,c=n.connection;if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');if(st.perf==='save'||(st.perf!=='full'&&(matchMedia('(pointer: coarse)').matches||(n.deviceMemory||8)<=2||(n.hardwareConcurrency||8)<=2||(c&&c.saveData)||matchMedia('(prefers-reduced-motion: reduce)').matches)))document.documentElement.classList.add('lite')}catch(e){}</script>
 </head>
 <body>
   <canvas id="snow" aria-hidden="true"></canvas>
