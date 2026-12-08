@@ -218,6 +218,18 @@ export async function createSupabaseApi() {
     },
     async readNotifications() { ok(await sb.from('mg_notifications').update({ read_at: new Date().toISOString() }).eq('user_id', me.id).is('read_at', null)); },
     async deleteNotification(id) { ok(await sb.from('mg_notifications').delete().eq('id', id)); },
+    // 캘린더: 나만 보는 일정 + 1:1 대화 상대와 함께 보는 일정 (from·to: 'YYYY-MM-DD')
+    async events(from, to) {
+      return ok(await sb.from('mg_events').select('id,owner,partner,title,day,at,note,created_at').gte('day', from).lte('day', to).order('day').order('at', { nullsFirst: true }).limit(1000));
+    },
+    async addEvent(e) { return ok(await sb.from('mg_events').insert({ partner: e.partner || null, title: e.title, day: e.day, at: e.at || null, note: e.note || null }).select('id,owner,partner,title,day,at,note,created_at').single()); },
+    async editEvent(id, e) { return ok(await sb.from('mg_events').update({ title: e.title, day: e.day, at: e.at || null, note: e.note || null }).eq('id', id).select('id,owner,partner,title,day,at,note,created_at').single()); },
+    async deleteEvent(id) { ok(await sb.from('mg_events').delete().eq('id', id)); },
+    // 함께 보는 일정이 바뀌면 알려 준다. 캘린더 기능이 서버에 있을 때만 따로 구독한다
+    liveEvents(fn) {
+      const ch = sb.channel('mg-ev-' + me.id).on('postgres_changes', { event: '*', schema: 'public', table: 'mg_events' }, p => fn(p)).subscribe();
+      return () => sb.removeChannel(ch);
+    },
     // 단톡방
     async groups() { return ok(await sb.rpc('mg_groups_list')); },
     async groupMembers(g) { return ok(await sb.from('mg_group_members').select('user_id,joined_at,last_read_at').eq('group_id', g)); },
@@ -482,6 +494,13 @@ export function createDemoApi() {
   const full = p => ({ ...p, likes: likes.filter(l => l.post_id === p.id && !isBlocked(l.user_id)).length, comments: comments.filter(c => c.post_id === p.id && !isBlocked(c.author)).length,
     liked: likes.some(l => l.post_id === p.id && l.user_id === 'me'), saved: saves.some(x => x.post_id === p.id && x.user_id === 'me') });
   let crushes = [], crushAdds = 0;
+  // 데모 일정: 이번 달 며칠에 몇 개
+  const dd = n => { const d = new Date(Date.now() + n * 86400e3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  let events = [
+    { id: 'e1', owner: 'me', partner: 'u1', title: '서윤이랑 영화', day: dd(2), at: '19:30:00', note: '팝콘은 내가 살게', created_at: t(300) },
+    { id: 'e2', owner: 'me', partner: null, title: '기말 과제 제출', day: dd(5), at: '23:59:00', note: null, created_at: t(900) },
+    { id: 'e3', owner: 'u3', partner: 'me', title: '도현 생일 파티 준비', day: dd(9), at: null, note: null, created_at: t(2000) },
+  ];
   const pushNotif = n => { const x = { id: 'n' + id++, post_id: null, comment_id: null, created_at: new Date().toISOString(), read_at: null, user_id: 'me', ...n }; notifs.unshift(x); h.notification?.(x); };
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -700,6 +719,15 @@ export function createDemoApi() {
     },
     async removeCrush(x) { crushes = crushes.filter(c => c.target !== x); notifs = notifs.filter(n => !(n.kind === 'crush' && n.actor === x)); },
     async crushSeen() { crushes.forEach(c => { if (c.target === 'u1') c.seen = true; }); },
+    async events(from, to) { return wait(events.filter(e => e.day >= from && e.day <= to && !(e.partner && isBlocked(e.owner === 'me' ? e.partner : e.owner))).map(e => ({ ...e }))); },
+    async addEvent(e) {
+      if (!e.title?.trim()) throw new Error('일정 이름을 적어 주세요');
+      const x = { id: 'e' + id++, owner: 'me', partner: e.partner || null, title: e.title.trim().slice(0, 60), day: e.day, at: e.at || null, note: e.note || null, created_at: new Date().toISOString() };
+      events.push(x); return wait({ ...x }, 150);
+    },
+    async editEvent(eid, e) { const x = events.find(v => v.id === eid); Object.assign(x, { title: e.title, day: e.day, at: e.at || null, note: e.note || null }); return wait({ ...x }, 120); },
+    async deleteEvent(eid) { events = events.filter(v => v.id !== eid); },
+    liveEvents() { return () => {}; },
     async acceptRequest(x) {
       if (!freqs.some(r => r.requester === x && r.target === 'me')) throw new Error('이미 처리된 요청이에요');
       freqs = freqs.filter(r => !(r.requester === x && r.target === 'me'));

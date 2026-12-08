@@ -7,6 +7,7 @@ import { ic, particle } from './icons.js';
 import { FLOWERS, FLOWER_KEYS } from './flowers.js';
 import { createInkPad, drawInk } from './ink.js';
 import { CITIES, WX_NAMES, PHASE_NAMES, loadSettings, saveSettings, phaseOf, seasonOf, SEASON_NAMES, currentWeather, startSkyFx } from './weather.js';
+import { WD, ymd, fromYmd, addDays, fmtTime, fmtDay, dLabel, parseKoEvent, holidayOf } from './calendar.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
@@ -747,6 +748,7 @@ function setTab(tab, push = true) {
   if (tab !== 'garden') S.editing = null;
   if (tab !== 'chat') document.documentElement.classList.remove('chat-full');
   if (tab !== 'feed') $$('#tab-feed video').forEach(v => v.pause());
+  if (S.tab && S.tab !== tab && !backing) { tabHist = tabHist.filter(t => t !== tab && t !== S.tab); tabHist.push(S.tab); if (tabHist.length > 10) tabHist.shift(); }
   S.tab = tab;
   $$('.tabs button, .sb-nav button, #gearBtn').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $$('.panel').forEach(p => p.classList.toggle('on', p.dataset.panel === tab));
@@ -756,6 +758,53 @@ function setTab(tab, push = true) {
 }
 $$('[data-tab]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); setTab(b.dataset.tab); }));
 addEventListener('hashchange', () => S.started && setTab(location.hash.slice(1), false));
+
+/* ================= 뒤로 가기 (휴대폰 뒤로 버튼·스와이프) =================
+   기록 맨 위에 '덫' 하나를 늘 깔아 둔다. 뒤로 가기를 누르면 덫이 빠지면서 popstate 가 오고,
+   그때 열린 창 닫기 → 대화방 나가기 → 이전 탭 → 정원 순서로 처리한 뒤 덫을 다시 깐다.
+   정원에서는 한 번 더 누르면 앱을 나간다. (이 함수들이 history.back() 을 부르지 않아 순서가 꼬이지 않는다) */
+let tabHist = [], backing = false, exitArmed = 0, trapOn = false, trapSeq = 0;
+function armTrap() {
+  if (trapOn) return;
+  try {
+    trapSeq++;
+    history.replaceState({ ...(history.state || {}), mgBase: trapSeq }, '', location.href); // 덫 바로 아래 칸에 표시
+    history.pushState({ mgTrap: trapSeq }, '', location.href); trapOn = true;
+  } catch { /* 지원 안 함 */ }
+}
+function backOnce() {
+  const dlg = [...document.querySelectorAll('dialog.ask[open]')].pop();
+  if (dlg) { dlg.close(); return true; }
+  if ($('#shortsView')) { closeShorts(); return true; }
+  if (modal.open) { modal.close(); return true; }
+  if (document.documentElement.classList.contains('sb-open')) { closeDrawer(); return true; }
+  const ny = $('#nyOverlay'); if (ny && !ny.hidden && ny.classList.contains('hny')) { ny.hidden = true; return true; }
+  if (S.tab === 'garden' && S.editing) { S.editing = null; renderGarden(); return true; }
+  if (S.tab === 'chat' && roomOpen()) { closeRoom(); renderChat(); return true; }
+  if (S.tab !== 'garden') {
+    const prev = tabHist.pop() || 'garden';
+    backing = true; try { setTab(prev === S.tab ? 'garden' : prev); } finally { backing = false; }
+    scrollTo({ top: 0, behavior: 'instant' }); return true;
+  }
+  return false;
+}
+addEventListener('popstate', e => {
+  if (!trapOn) return;
+  trapOn = false;
+  // #탭 주소로 앞으로 이동한 경우(링크·주소 바꾸기)는 뒤로 가기가 아니다. 다음에 화면을 만질 때 덫을 다시 깐다
+  if (e.state?.mgBase !== trapSeq) return;
+  if (!S.started) return;
+  // 기록이 한 칸 돌아가며 주소의 #탭 이 옛것으로 바뀌므로, 지금 탭으로 되돌려 둔다 (뒤따르는 hashchange 가 탭을 바꾸지 않게)
+  try { history.replaceState(null, '', location.pathname + location.search + '#' + S.tab); } catch { /* 무시 */ }
+  if (backOnce()) { exitArmed = 0; return armTrap(); }
+  // 정원에서 아무것도 열려 있지 않으면: 한 번 더 누르면 나간다
+  if (Date.now() - exitArmed < 2500) { history.back(); return; }
+  exitArmed = Date.now();
+  toast('뒤로 버튼을 한 번 더 누르면 나가요', 'moon');
+  armTrap();
+});
+// 덫은 사용자가 처음 화면을 만진 뒤에 깐다 (그 전에 깔면 브라우저가 건너뛴다)
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (S.started) armTrap(); }, { capture: true, passive: true }));
 
 /* ================= 사이드바 · 메뉴 모양 ================= */
 function applyLayout() {
@@ -957,7 +1006,7 @@ function renderGarden() {
         </div>
       </div>
     </div>
-    ${editing ? '' : `<div class="garden-extra">${countdownCard()}${wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
+    ${editing ? '' : `<div class="garden-extra"><div class="card cal-card" id="calCard"></div>${countdownCard()}${wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
       <span class="wb-ic">${ic('sparkle', 26, '#8a8fb5')}</span>
       <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
       <span class="wb-go">보기 ›</span></button>` : ''}</div>`}`;
@@ -966,6 +1015,7 @@ function renderGarden() {
   $('#gbOpen', el)?.addEventListener('click', () => openGuestbook(S.me.id));
   $('#wrappedBtn', el)?.addEventListener('click', openWrapped);
   $('#nyLetter', el)?.addEventListener('click', nyLetter);
+  if (!editing) loadEvents();
   if (!editing) {
     $$('[data-letter]', el).forEach(b => b.addEventListener('click', () => openLetter(b.dataset.letter)));
     $('#decoBtn', el).addEventListener('click', () => { S.editing = JSON.parse(JSON.stringify({ theme: 'snow', decor: [], pos: {}, ...S.garden })); renderGarden(); });
@@ -1751,13 +1801,18 @@ function renderChat() {
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(120, input.scrollHeight) + 'px'; send.disabled = !input.value.trim(); };
   input.addEventListener('input', () => {
     grow();
-    if (g) drawMention(input);
+    if (g) drawMention(input); else drawCmdHint(input);
     const now = Date.now();
-    if (input.value && now - S.chat.sentTyping > 2000) { S.chat.room?.typing(true); S.chat.sentTyping = now; }
+    if (input.value && !input.value.startsWith('/') && now - S.chat.sentTyping > 2000) { S.chat.room?.typing(true); S.chat.sentTyping = now; }
     if (!input.value) { S.chat.room?.typing(false); S.chat.sentTyping = 0; }
   });
   input.addEventListener('keydown', e => {
     if (g && mentionKey(e, input)) return;
+    // 명령어 목록이 떠 있을 때 Enter: 다 적은 명령어가 아니면 첫 번째 명령어를 고른다
+    const cp = $('#mentionPop');
+    if (!g && e.key === 'Enter' && !e.isComposing && cp?.dataset.cmd && !cp.hidden && !CHAT_CMDS.some(([c]) => c === input.value.trim())) {
+      e.preventDefault(); $('[data-cmd]', cp)?.dispatchEvent(new MouseEvent('mousedown', { cancelable: true })); return;
+    }
     if (e.key === 'Escape' && S.chat.reply) return setReply(null);
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer', el).requestSubmit(); }
   });
@@ -1767,6 +1822,10 @@ function renderChat() {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
+    if (text.startsWith('/') && chatCommand(dest, text)) {
+      input.value = ''; grow(); hideMention(); const pop = $('#mentionPop'); if (pop) pop.dataset.cmd = '';
+      S.chat.room?.typing(false); S.chat.sentTyping = 0; return;
+    }
     const links = {};
     if (S.chat.reply) links.reply_to = S.chat.reply.id;
     if (g) {
@@ -2816,6 +2875,205 @@ async function friendsMenu() {
   else if (v === 'crushes') openCrushes();
   else if (v === 'blocked') { setTab('settings'); requestAnimationFrame(() => $('#blockCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }
 }
+/* ================= 캘린더 (정원 탭) =================
+   나만 보는 일정 + 1:1 대화 상대와 함께 보는 일정 + 친구 생일 + 공휴일.
+   1:1 대화방에서 /일정추가 내일 7시 영화 처럼 적으면 두 사람 캘린더에 함께 들어간다. */
+const CAL = { view: null, sel: null, list: [], range: '', ok: null, live: null, rt: 0 };
+const calErr = ex => /mg_events|relation|schema cache|does not exist/i.test(ex?.message || '') ? '캘린더가 아직 준비 중이에요. 조금 뒤에 다시 해 주세요' : sendErr(ex);
+function calMonth() { if (!CAL.view) { const n = new Date(); CAL.view = new Date(n.getFullYear(), n.getMonth(), 1); } return CAL.view; }
+async function loadEvents(force = false) {
+  const v = calMonth(), today = ymd(new Date());
+  let from = ymd(addDays(v, -7)), to = ymd(addDays(new Date(v.getFullYear(), v.getMonth() + 1, 0), 14));
+  const up = ymd(addDays(new Date(), 60));
+  if (today < from) from = today; if (up > to) to = up;
+  const key = from + to;
+  if (!force && CAL.range === key) return drawCal();
+  try {
+    CAL.list = await api.events(from, to); CAL.range = key;
+    if (CAL.ok !== true) { CAL.ok = true; CAL.live ||= api.liveEvents(() => { clearTimeout(CAL.rt); CAL.rt = setTimeout(() => loadEvents(true), 600); }); }
+  } catch { CAL.ok = false; }
+  drawCal();
+}
+const evWith = e => e.partner ? (e.owner === S.me.id ? e.partner : e.owner) : null;
+const calVisible = e => !evWith(e) || (S.people.has(evWith(e)) && !isBlocked(evWith(e)));
+// 그날의 일정 · 생일 · 공휴일
+function dayItems(day) {
+  const evs = CAL.list.filter(e => e.day === day && calVisible(e)).sort((a, b) => (a.at || '') < (b.at || '') ? -1 : 1);
+  const md = day.slice(5);
+  const bdays = [S.profile || person(S.me.id), ...others().filter(p => iFollow(p.id) || followsMe(p.id))].filter(p => p?.birthday === md);
+  return { evs, bdays, hol: holidayOf(day) };
+}
+function calItemHTML(e) {
+  const w = evWith(e);
+  return `<button type="button" class="cal-ev ${w ? 'shared' : ''}" data-ev="${esc(e.id)}">
+    <span class="ce-time">${e.at ? fmtTime(e.at) : '하루 종일'}</span>
+    <span class="ce-main"><b>${esc(e.title)}</b>${w ? `<small>${avatar(person(w))}${esc(person(w).display_name)}님과 함께</small>` : e.note ? `<small>${esc(e.note.slice(0, 40))}</small>` : ''}</span>
+    <span class="ce-d">${dLabel(e.day)}</span></button>`;
+}
+function drawCal() {
+  const box = $('#calCard'); if (!box) return;
+  const v = calMonth(), y = v.getFullYear(), mo = v.getMonth(), today = ymd(new Date());
+  const start = addDays(v, -v.getDay()), last = new Date(y, mo + 1, 0), end = addDays(last, 6 - last.getDay());
+  let cells = '';
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    const k = ymd(d), it = dayItems(k), out = d.getMonth() !== mo;
+    const dots = [...it.evs.slice(0, 3).map(e => `<i class="${evWith(e) ? 'sh' : 'me'}"></i>`), ...it.bdays.slice(0, 1).map(() => '<i class="bd"></i>')].join('');
+    cells += `<button type="button" class="cal-d${out ? ' out' : ''}${k === today ? ' today' : ''}${k === CAL.sel ? ' sel' : ''}${d.getDay() === 0 || it.hol ? ' sun' : d.getDay() === 6 ? ' sat' : ''}" data-d="${k}" aria-label="${fmtDay(k)}${it.hol ? ' ' + it.hol : ''}${it.evs.length ? ` 일정 ${it.evs.length}개` : ''}">
+      <span class="cd-n">${d.getDate()}</span>${it.hol && !out ? `<span class="cd-h">${esc(it.hol)}</span>` : ''}<span class="cd-dots">${dots}</span></button>`;
+  }
+  let list;
+  if (CAL.sel) {
+    const it = dayItems(CAL.sel);
+    list = `<div class="cal-lh"><b>${fmtDay(CAL.sel)}</b>${it.hol ? `<span class="cal-hol">${esc(it.hol)}</span>` : ''}<small>${dLabel(CAL.sel)}</small></div>
+      ${it.bdays.map(p => `<div class="cal-ev bday"><span class="ce-time">${ic('cake', 15, '#f0739a')}</span><span class="ce-main"><b>${p.id === S.me.id ? '내 생일' : `${esc(p.display_name)}님 생일`}</b></span></div>`).join('')}
+      ${it.evs.map(calItemHTML).join('') || (it.bdays.length ? '' : '<p class="empty cal-empty">일정이 없어요</p>')}
+      <button type="button" class="btn ghost sm cal-addday" data-add="${CAL.sel}">${ic('plus', 14)} 이날 일정 추가</button>`;
+  } else {
+    const up = CAL.list.filter(e => e.day >= today && calVisible(e)).sort((a, b) => (a.day + (a.at || '')) < (b.day + (b.at || '')) ? -1 : 1).slice(0, 4);
+    list = `<div class="cal-lh"><b>다가오는 일정</b></div>${up.map(e => calItemHTML(e).replace('<span class="ce-time">', `<span class="ce-time"><em>${fmtDay(e.day).replace(/\(.\)/, '')}</em>`)).join('') || '<p class="empty cal-empty">다가오는 일정이 없어요</p>'}`;
+  }
+  box.innerHTML = `<div class="cal-head"><h3>${ic('calendar', 18)} 캘린더</h3>
+      <div class="cal-nav"><button type="button" class="cal-arrow prev" data-cm="-1" aria-label="이전 달">${ic('chevron', 16)}</button><b>${y}년 ${mo + 1}월</b><button type="button" class="cal-arrow" data-cm="1" aria-label="다음 달">${ic('chevron', 16)}</button>
+      ${ymd(v).slice(0, 7) !== today.slice(0, 7) ? '<button type="button" class="link-btn" data-cm="0">오늘</button>' : ''}</div>
+      <button type="button" class="btn sm" id="calAdd">${ic('plus', 14)} 일정</button></div>
+    <div class="cal-grid">${WD.map((w, i) => `<span class="cal-wd${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}">${w}</span>`).join('')}${cells}</div>
+    <div class="cal-list">${list}</div>
+    <p class="note cal-tip">${ic('chat', 13)} 1:1 대화방에서 <code>/일정추가 내일 7시 영화</code>처럼 적으면 두 사람 캘린더에 함께 들어가요. <code>/일정</code>은 함께 보는 일정 목록이에요.</p>`;
+  $$('[data-cm]', box).forEach(b => b.addEventListener('click', () => {
+    const n = +b.dataset.cm, now = new Date();
+    CAL.view = n ? new Date(y, mo + n, 1) : new Date(now.getFullYear(), now.getMonth(), 1); CAL.sel = n ? null : ymd(now);
+    loadEvents();
+  }));
+  $$('[data-d]', box).forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.d;
+    if (CAL.sel === k) return openEventEditor({ day: k });
+    CAL.sel = k; const d = fromYmd(k);
+    if (d.getMonth() !== mo) { CAL.view = new Date(d.getFullYear(), d.getMonth(), 1); return loadEvents(); }
+    drawCal();
+  }));
+  $('#calAdd', box).addEventListener('click', () => openEventEditor({ day: CAL.sel || today }));
+  $('[data-add]', box)?.addEventListener('click', e => openEventEditor({ day: e.currentTarget.dataset.add }));
+  $$('[data-ev]', box).forEach(b => b.addEventListener('click', () => { const e = CAL.list.find(x => x.id === b.dataset.ev); if (e) openEventEditor({ ev: e }); }));
+}
+// 함께 볼 수 있는 친구: 대화한 적 있거나 팔로우 관계인 사람
+function evFriends() {
+  const ids = new Set([...shownConvs().map(c => c.partner_id), ...others().filter(p => iFollow(p.id) || followsMe(p.id)).map(p => p.id)]);
+  return [...ids].filter(id => S.people.has(id) && !isBlocked(id)).map(person).sort((a, b) => a.display_name.localeCompare(b.display_name, 'ko'));
+}
+function openEventEditor({ ev = null, day = null, partner = null, title = '', at = null, tell = false } = {}) {
+  if (!ev && !isActive()) return toast(notActiveMsg('일정을 만들'), 'moon');
+  if (!ev && CAL.ok === false) return toast('캘린더가 아직 준비 중이에요. 조금 뒤에 다시 해 주세요', 'calendar');
+  const w = ev ? evWith(ev) : partner;
+  const friends = ev ? [] : evFriends();
+  openModal(`<form class="ev-form" id="evForm"><h2>${ic('calendar', 22)} ${ev ? '일정' : '새 일정'}</h2>
+    <label class="field"><span>제목</span><input class="input" id="evTitle" maxlength="60" required placeholder="예) 서윤이랑 영화" value="${esc(ev?.title || title)}"></label>
+    <div class="ev-row"><label class="field"><span>날짜</span><input class="input" type="date" id="evDay" required value="${esc(ev?.day || day || ymd(new Date()))}" min="2000-01-01" max="2100-12-31"></label>
+      <label class="field"><span>시간 <small>비우면 하루 종일</small></span><input class="input" type="time" id="evTime" value="${esc((ev?.at || at || '').slice(0, 5))}"></label></div>
+    <label class="field"><span>메모 <small>선택</small></span><textarea class="input textarea" id="evNote" rows="2" maxlength="300" placeholder="장소, 준비물 등">${esc(ev?.note || '')}</textarea></label>
+    ${ev ? (w ? `<p class="ev-with">${avatar(person(w))}<span><b>${esc(person(w).display_name)}</b>님과 함께 보는 일정이에요<small>두 사람 모두 고치거나 지울 수 있어요</small></span></p>` : `<p class="ev-with solo">${ic('lock', 15)} 나만 보는 일정이에요</p>`)
+      : `<label class="field"><span>누구와 볼까요</span><select class="input" id="evWith"><option value="">나만 보기</option>${friends.map(p => `<option value="${esc(p.id)}" ${p.id === w ? 'selected' : ''}>${esc(p.display_name)}님과 함께</option>`).join('')}</select></label>
+      <label class="ev-tell" id="evTellRow" ${w ? '' : 'hidden'}><input type="checkbox" id="evTell" ${tell || w ? 'checked' : ''}> 대화방에도 알리기</label>`}
+    <p class="err" id="evErr"></p>
+    <div class="ev-acts">${ev ? `<button type="button" class="btn ghost danger" id="evDel">${ic('trash', 15)} 지우기</button>` : ''}<span></span><button type="button" class="btn ghost" id="evCancel">닫기</button><button class="btn" id="evSave">${ev ? '저장' : '추가'}</button></div></form>`);
+  const f = $('#evForm');
+  $('#evWith', f)?.addEventListener('change', e => { $('#evTellRow', f).hidden = !e.target.value; });
+  $('#evCancel', f).addEventListener('click', closeModal);
+  $('#evDel', f)?.addEventListener('click', async () => {
+    if (!(await ask({ title: '이 일정을 지울까요?', text: w ? `함께 보는 일정이라 ${person(w).display_name}님 캘린더에서도 사라져요.` : '', icon: 'trash', ok: '지우기', danger: true }))) return;
+    try { await api.deleteEvent(ev.id); CAL.list = CAL.list.filter(x => x.id !== ev.id); closeModal(); drawCal(); toast('일정을 지웠어요', 'trash'); }
+    catch (ex) { $('#evErr', f).textContent = calErr(ex); }
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const data = { title: $('#evTitle', f).value.trim(), day: $('#evDay', f).value, at: $('#evTime', f).value || null, note: $('#evNote', f).value.trim() || null };
+    if (!data.title) return ($('#evErr', f).textContent = '제목을 적어 주세요');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.day)) return ($('#evErr', f).textContent = '날짜를 골라 주세요');
+    const btn = $('#evSave', f); btn.disabled = true;
+    try {
+      if (ev) {
+        const x = await api.editEvent(ev.id, data); Object.assign(ev, x);
+        toast('일정을 고쳤어요', 'calendar');
+      } else {
+        const pid = $('#evWith', f).value || null;
+        const x = await api.addEvent({ ...data, partner: pid });
+        CAL.list.push(x);
+        if (pid && $('#evTell', f).checked) sendText({ to: pid }, eventMsg(x));
+        toast(pid ? `<b>${esc(person(pid).display_name)}</b>님과 함께 보는 일정을 추가했어요` : '일정을 추가했어요', 'calendar');
+      }
+      CAL.sel = data.day; const d = fromYmd(data.day); CAL.view = new Date(d.getFullYear(), d.getMonth(), 1);
+      closeModal(); loadEvents(); drawRoomEvents();
+    } catch (ex) { btn.disabled = false; $('#evErr', f).textContent = calErr(ex); }
+  });
+  if (!ev && !title) setTimeout(() => $('#evTitle', f)?.focus(), 60);
+}
+const eventMsg = e => `📅 일정 추가 · ${fmtDay(e.day, e.at)}\n${e.title}`;
+
+/* ---------- 1:1 대화방 명령어: /일정추가, /일정 ---------- */
+const CHAT_CMDS = [['/일정추가', '날짜 시간 제목', '두 사람 캘린더에 일정 넣기 (예: 내일 저녁 7시 영화)'], ['/일정', '', '함께 보는 일정 보기']];
+// 입력창이 '/'로 시작하면 쓸 수 있는 명령어를 띄운다
+function drawCmdHint(input) {
+  const pop = $('#mentionPop'); if (!pop) return false;
+  const v = input.value;
+  if (!v.startsWith('/') || /\s/.test(v)) { if (pop.dataset.cmd) { pop.hidden = true; pop.dataset.cmd = ''; } return false; }
+  const list = CHAT_CMDS.filter(([c]) => c.startsWith(v));
+  if (!list.length) { pop.hidden = true; pop.dataset.cmd = ''; return false; }
+  pop.dataset.cmd = '1';
+  pop.innerHTML = list.map(([c, arg, d]) => `<button type="button" role="option" data-cmd="${c}"><span class="avatar all-av cmd-av">${ic('calendar', 15, '#fff')}</span><span><b>${c}</b> ${arg ? `<i>${arg}</i>` : ''}<small>${d}</small></span></button>`).join('');
+  pop.hidden = false;
+  $$('[data-cmd]', pop).forEach(b => b.addEventListener('mousedown', e => {
+    e.preventDefault(); input.value = b.dataset.cmd + ' '; input.focus(); input.dispatchEvent(new Event('input'));
+  }));
+  return true;
+}
+// 보내기 전에 명령어인지 본다. 처리했으면 true (메시지로 보내지 않음)
+function chatCommand(dest, text) {
+  const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text);
+  if (!m) return false;
+  const cmd = m[1], arg = m[2].trim();
+  if (!['일정추가', '일정등록', '일정', '일정목록', '일정보기', '도움말'].includes(cmd)) return false;
+  if (dest.group) { toast('일정 명령어는 1:1 대화방에서 쓸 수 있어요', 'calendar'); return true; }
+  if (cmd === '도움말') { toast('<b>/일정추가 내일 저녁 7시 영화</b><br><b>/일정</b> 함께 보는 일정 보기', 'calendar'); return true; }
+  if (cmd.startsWith('일정') && cmd !== '일정추가' && cmd !== '일정등록') { openRoomEvents(dest.to); return true; }
+  addEventFromChat(dest, arg);
+  return true;
+}
+async function addEventFromChat(dest, arg) {
+  if (!arg) return openEventEditor({ partner: dest.to, tell: true });
+  const p = parseKoEvent(arg);
+  if (!p) { toast('날짜를 못 알아들었어요. 날짜를 골라 주세요<br><small>예) /일정추가 12월 24일 저녁 7시 파티</small>', 'calendar'); return openEventEditor({ partner: dest.to, title: arg.slice(0, 60), tell: true }); }
+  if (!p.title) return openEventEditor({ partner: dest.to, day: p.day, at: p.at, tell: true });
+  if (!isActive()) return toast(notActiveMsg('일정을 만들'), 'moon');
+  try {
+    const x = await api.addEvent({ partner: dest.to, title: p.title, day: p.day, at: p.at });
+    if (CAL.ok !== false) CAL.list.push(x);
+    sendText(dest, eventMsg(x));
+    drawCal(); drawRoomEvents();
+  } catch (ex) { toast(esc(calErr(ex)), 'alert'); }
+}
+// /일정: 이 친구와 함께 보는 일정
+let roomEvFor = null;
+async function openRoomEvents(pid) {
+  roomEvFor = pid;
+  openModal(`<div class="roomev"><h2>${ic('calendar', 22)} ${esc(person(pid).display_name)}님과 함께 보는 일정</h2><div id="roomEv"><p class="empty">불러오는 중…</p></div>
+    <div class="ev-acts"><button type="button" class="btn ghost" id="reCal">${ic('calendar', 15)} 캘린더 열기</button><span></span><button type="button" class="btn" id="reAdd">${ic('plus', 15)} 일정 추가</button></div></div>`, { onClose: () => { roomEvFor = null; } });
+  $('#reAdd').addEventListener('click', () => openEventEditor({ partner: pid, tell: true }));
+  $('#reCal').addEventListener('click', () => { closeModal(); setTab('garden'); setTimeout(() => $('#calCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200); });
+  drawRoomEvents(true);
+}
+async function drawRoomEvents(fetch = false) {
+  const pid = roomEvFor, box = $('#roomEv'); if (!pid || !box) return;
+  let list;
+  try {
+    const today = ymd(new Date());
+    list = (fetch ? await api.events(today, ymd(addDays(new Date(), 400))) : CAL.list.filter(e => e.day >= today)).filter(e => evWith(e) === pid);
+  } catch (ex) { box.innerHTML = `<p class="empty">${esc(calErr(ex))}</p>`; return; }
+  if (roomEvFor !== pid) return;
+  list.sort((a, b) => (a.day + (a.at || '')) < (b.day + (b.at || '')) ? -1 : 1);
+  box.innerHTML = list.length ? list.map(e => calItemHTML(e).replace('<span class="ce-time">', `<span class="ce-time"><em>${fmtDay(e.day).replace(/\(.\)/, '')}</em>`)).join('')
+    : `<p class="empty cal-empty">${ic('calendar', 30)}<br>아직 함께 보는 일정이 없어요<br><small>대화방에서 <code>/일정추가 내일 7시 영화</code>처럼 적어 보세요</small></p>`;
+  $$('[data-ev]', box).forEach(b => b.addEventListener('click', () => { const e = list.find(x => x.id === b.dataset.ev); if (e) { if (!CAL.list.some(x => x.id === e.id)) CAL.list.push(e); openEventEditor({ ev: CAL.list.find(x => x.id === e.id) }); } }));
+}
+
 /* ================= 게시물 · 숏폼 · 추천 친구 · 알림 ================= */
 // 공개 범위: 글마다 고른다. 비공개 계정이면 '전체 회원'도 승인한 팔로워에게만 보인다 (서버가 같은 규칙으로 거른다)
 const VIS = { all: ['전체 회원', 'globe', '정원 가입자 누구나 볼 수 있어요'], followers: ['팔로워만', 'users', '나를 팔로우하는 친구만 볼 수 있어요'], close: ['친한 친구만', 'star', '내가 친한 친구로 표시한 친구만 볼 수 있어요'] };
@@ -2981,13 +3239,23 @@ function bindPosts(root) {
     else if (a === 'full') { v?.pause(); openShorts([p], 0); }
   });
   // 사진을 두 번 누르면 좋아요
-  root.addEventListener('dblclick', e => {
+  onDoubleTap(root, e => {
     const m = e.target.closest('.pm.photos, .pm.short'), art = e.target.closest('[data-post]');
     if (!m || !art || e.target.closest('button')) return;
     const p = S.postMap.get(art.dataset.post);
     if (p && !p.liked) toggleLike(p, $('[data-pa="like"]', art));
     burst(['heart', 'heart', 'sparkle'], e.clientX, e.clientY, 10, 90);
   });
+}
+// 두 번 탭: iPhone Safari 는 손가락 두 번 탭에 dblclick 을 잘 보내지 않아서 직접 잰다 (마우스는 dblclick 그대로)
+function onDoubleTap(root, fn) {
+  let last = 0, lx = 0, ly = 0, fired = 0;
+  root.addEventListener('pointerup', e => {
+    if (e.pointerType === 'mouse') return;
+    if (e.timeStamp - last < 320 && Math.hypot(e.clientX - lx, e.clientY - ly) < 32) { last = 0; fired = Date.now(); fn(e); }
+    else { last = e.timeStamp; lx = e.clientX; ly = e.clientY; }
+  });
+  root.addEventListener('dblclick', e => { if (Date.now() - fired > 600) fn(e); });
 }
 async function toggleLike(p, el) {
   if (!isActive()) return toast(notActiveMsg('좋아요를 누를'), 'moon');
@@ -3465,7 +3733,7 @@ function openShorts(list, start = 0) {
     else if (a === 'more') postMenu(p);
     else if (a === 'author') { closeShorts(); openProfileCard(p.author); }
   });
-  wrap.addEventListener('dblclick', e => {
+  onDoubleTap(wrap, e => {
     const s = e.target.closest('.sv-item'); if (!s || e.target.closest('.sv-side, .sv-info')) return;
     const p = S.postMap.get(s.dataset.post); if (p && !p.liked) toggleLike(p, $('.sv-like', s));
     burst(['heart', 'heart', 'sparkle'], e.clientX, e.clientY, 12, 110);
@@ -4426,7 +4694,7 @@ async function start() {
     goLive().catch(e => console.warn('realtime', e));
     if (S.settings.notify && notifySupported() && Notification.permission === 'granted') ensureSW();
     api.touch();
-    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); reloadReqs(); } }, 5 * 60 * 1000);
+    setInterval(() => { if (!document.hidden) { api.touch(); refreshPeople().catch(() => {}); reloadSocial(); reloadReqs(); if (CAL.ok) loadEvents(true); } }, 5 * 60 * 1000);
     setInterval(() => { refreshSeen(); refreshMood(); }, 30 * 1000); // '3분 전' 같은 글자와 상태 메시지 기한을 계속 맞춘다
     const unread = letters.filter(l => l.recipient_id === S.me.id && !l.read_at && !pending(l)).length;
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
