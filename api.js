@@ -176,6 +176,13 @@ export async function createSupabaseApi() {
     async renameGroup(g, name) { ok(await sb.rpc('mg_group_rename', { p_group: g, p_name: name })); },
     async leaveGroup(g) { ok(await sb.rpc('mg_group_leave', { p_group: g })); },
     async readGroup(g) { ok(await sb.rpc('mg_group_read', { p_group: g })); },
+    // 방장
+    async kickGroup(g, u) { ok(await sb.rpc('mg_group_kick', { p_group: g, p_user: u })); },
+    async giveOwner(g, u) { ok(await sb.rpc('mg_group_owner', { p_group: g, p_user: u })); },
+    // 채팅봇
+    async groupBots(g) { return ok(await sb.from('mg_group_bots').select('id,body,next_at,repeat').eq('group_id', g).order('next_at')); },
+    async addBot(g, body, at, repeat) { return ok(await sb.rpc('mg_group_bot_add', { p_group: g, p_body: body, p_at: at, p_repeat: repeat })); },
+    async delBot(i) { ok(await sb.rpc('mg_group_bot_del', { p_id: i })); },
     async markMessagesRead(partner) { return ok(await sb.rpc('mg_mark_messages_read', { p_partner: partner })); },
     async deleteMessage(id) { ok(await sb.from('mg_messages').delete().eq('id', id)); },
     async leave() {
@@ -255,12 +262,12 @@ export function createDemoApi() {
   const t = m => new Date(now - m * 60000).toISOString();
   const me = { id: 'me', email: 'demo@example.com', user_metadata: { full_name: '나', avatar_url: '' } };
   const people = [
-    { id: 'me', display_name: '눈사람 하나', bio: '겨울이 제일 좋아요', status: 'active' },
-    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중' },
-    { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active', mood_icon: 'book', mood_text: null },
-    { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active' },
+    { id: 'me', display_name: '눈사람 하나', bio: '겨울이 제일 좋아요', status: 'active', fav_song: '아이유 - 겨울잠', hobbies: ['산책', '사진', '베이킹'], tastes: { season: '겨울', drink: '핫초코', mbti: 'INFP' } },
+    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중', fav_song: '성시경 - 눈의 꽃', hobbies: ['산책', '뜨개질', '보드게임', '베이킹'], tastes: { food: '떡볶이', drink: '핫초코', season: '겨울', color: '라벤더', mbti: 'ENFP', movie: '러브레터' } },
+    { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active', mood_icon: 'book', mood_text: null, fav_song: 'Wham! - Last Christmas', hobbies: ['축구', '게임'], tastes: { food: '치킨', season: '여름' } },
+    { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active', hobbies: ['식물 키우기', '사진'], tastes: { place: '식물원', color: '연두' } },
     { id: 'u4', display_name: '지우', bio: '', status: 'active' },
-  ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), ...p }));
+  ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), fav_song: null, hobbies: [], tastes: {}, ...p }));
   // 데모용 손글씨: 하트와 물결
   const heartPts = []; for (let a = 0; a <= Math.PI * 2 + .01; a += .12) { const x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a); heartPts.push(Math.round(300 + x * 6), Math.round(170 - y * 6)); }
   const wave = []; for (let x = 120; x <= 480; x += 12) wave.push(x, Math.round(320 + Math.sin(x / 22) * 12));
@@ -286,7 +293,7 @@ export function createDemoApi() {
   let gardenData = {};
   let multi = { profiles: [{ id: 'mp1', display_name: '눈사람', avatar_url: null, bio: '조용히 겨울잠 자는 중', created_at: t(500) }], members: [{ viewer_id: 'u4', profile_id: 'mp1' }] };
   let album = [{ letter_id: 'l2', note: '하린이가 준 첫 꽃', created_at: t(190) }, { letter_id: 'l1', note: null, created_at: t(30) }];
-  let groups = [{ id: 'g1', name: '연말 모임', members: ['me', 'u1', 'u2', 'u3'].map(u => ({ user_id: u, joined_at: t(3000), last_read_at: u === 'me' ? t(60) : u === 'u3' ? t(50) : t(1) })) }];
+  let groups = [{ id: 'g1', name: '연말 모임', owner_id: 'me', members: ['me', 'u1', 'u2', 'u3'].map(u => ({ user_id: u, joined_at: t(3000), last_read_at: u === 'me' ? t(60) : u === 'u3' ? t(50) : t(1) })) }];
   let gmsgs = [
     { id: 'gm1', group_id: 'g1', sender_id: 'me', kind: 'system', body: '눈사람 하나님이 도현님, 서윤님, 하린님을 초대했어요', created_at: t(3000) },
     { id: 'gm2', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '31일에 다 같이 모이는 거 맞지?', created_at: t(70) },
@@ -294,7 +301,11 @@ export function createDemoApi() {
     { id: 'gm4', group_id: 'g1', sender_id: 'u1', kind: 'msg', body: '나 케이크 사 갈게! @눈사람 하나 너는 뭐 가져올 거야?', mentions: ['me'], created_at: t(12) },
     { id: 'gm6', group_id: 'g1', sender_id: 'u3', kind: 'msg', body: '응 맞아! 7시에 보자', reply_to: 'gm2', created_at: t(11) },
     { id: 'gm5', group_id: 'g1', sender_id: 'u2', kind: 'msg', body: '', file_path: 'demo-song', file_name: '캐럴 메들리.mp3', file_size: 3482112, created_at: t(10) },
+    { id: 'gm7', group_id: 'g1', sender_id: 'me', kind: 'bot', body: '모임까지 23일 남았어요! 회비는 31일 전까지 보내 주세요', created_at: t(8) },
   ];
+  let bots = [{ id: 'b1', group_id: 'g1', body: '모임까지 얼마 안 남았어요! 회비는 31일 전까지 보내 주세요', next_at: new Date(new Date().setHours(9, 0, 0, 0) + 864e5).toISOString(), repeat: 'daily' }];
+  const sys = (g, body) => { const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body, created_at: new Date().toISOString() }; gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30); };
+  const nameOf = u => people.find(p => p.id === u)?.display_name + '님';
   const groupHooks = {};
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
@@ -482,9 +493,9 @@ export function createDemoApi() {
     async groups() {
       return wait(groups.map(g => {
         const mine = gmsgs.filter(m => m.group_id === g.id), last = mine.at(-1), me = g.members.find(x => x.user_id === 'me');
-        return { id: g.id, name: g.name, members: g.members.map(x => x.user_id), last_body: last ? (last.body || (last.image_path ? '사진' : '파일: ' + last.file_name)) : null,
+        return { id: g.id, name: g.name, owner_id: g.owner_id, members: g.members.map(x => x.user_id), last_body: last ? (last.body || (last.image_path ? '사진' : '파일: ' + last.file_name)) : null,
           last_at: last?.created_at || me.joined_at, last_from: last?.sender_id || null, last_kind: last?.kind || null,
-          unread: mine.filter(m => m.kind === 'msg' && m.sender_id !== 'me' && m.created_at > me.last_read_at).length,
+          unread: mine.filter(m => m.kind !== 'system' && (m.sender_id !== 'me' || m.kind === 'bot') && m.created_at > me.last_read_at).length,
           mentioned: mine.some(m => m.kind === 'msg' && m.mentions?.includes('me') && m.created_at > me.last_read_at) };
       }));
     },
@@ -510,7 +521,7 @@ export function createDemoApi() {
     async messagesByIds(group, ids) { return wait((group ? gmsgs : msgs).filter(m => ids.includes(m.id))); },
     async createGroup(name, ids) {
       if (ids.length < 2) throw new Error('나를 빼고 2명 이상 골라 주세요');
-      const at = new Date().toISOString(), g = { id: 'g' + id++, name: name || null, members: ['me', ...ids].map(u => ({ user_id: u, joined_at: at, last_read_at: at })) };
+      const at = new Date().toISOString(), g = { id: 'g' + id++, name: name || null, owner_id: 'me', members: ['me', ...ids].map(u => ({ user_id: u, joined_at: at, last_read_at: at })) };
       groups.push(g);
       gmsgs.push({ id: 'gm' + id++, group_id: g.id, sender_id: 'me', kind: 'system', body: `눈사람 하나님이 ${ids.map(u => people.find(p => p.id === u)?.display_name + '님').join(', ')}을 초대했어요`, created_at: at });
       return wait(g.id);
@@ -526,7 +537,29 @@ export function createDemoApi() {
       const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body: name ? `눈사람 하나님이 방 이름을 '${name}'(으)로 바꿨어요` : '눈사람 하나님이 방 이름을 지웠어요', created_at: new Date().toISOString() };
       gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30);
     },
-    async leaveGroup(g) { groups = groups.filter(x => x.id !== g); },
+    async leaveGroup(g) { groups = groups.filter(x => x.id !== g); bots = bots.filter(b => b.group_id !== g); },
+    async kickGroup(g, u) {
+      const gr = groups.find(x => x.id === g); gr.members = gr.members.filter(x => x.user_id !== u);
+      sys(g, `방장 눈사람 하나님이 ${nameOf(u)}을 내보냈어요`);
+    },
+    async giveOwner(g, u) { const gr = groups.find(x => x.id === g); gr.owner_id = u; sys(g, `눈사람 하나님이 ${nameOf(u)}에게 방장을 넘겼어요`); },
+    async groupBots(g) { return wait(bots.filter(b => b.group_id === g).sort((a, b) => a.next_at < b.next_at ? -1 : 1).map(b => ({ ...b }))); },
+    async addBot(g, body, at, repeat) {
+      if (groups.find(x => x.id === g)?.owner_id !== 'me') throw new Error('방장만 채팅봇을 만들 수 있어요');
+      if (new Date(at) < Date.now() - 60000) throw new Error('지금부터 1년 안의 시각을 골라 주세요');
+      const b = { id: 'b' + id++, group_id: g, body, next_at: new Date(at).toISOString(), repeat };
+      bots.push(b);
+      // 데모: 몇 분 안이면 그 시각에 실제로 보낸다
+      const ms = new Date(at) - Date.now();
+      if (ms < 6e5) setTimeout(() => {
+        if (!bots.includes(b)) return;
+        const m = { id: 'gm' + id++, group_id: g, sender_id: groups.find(x => x.id === g)?.owner_id || 'me', kind: 'bot', body, created_at: new Date().toISOString() };
+        gmsgs.push(m); h.groupMessage?.(m);
+        if (repeat === 'once') bots = bots.filter(x => x !== b); else b.next_at = new Date(+new Date(b.next_at) + (repeat === 'daily' ? 864e5 : 6048e5)).toISOString();
+      }, Math.max(ms, 1500));
+      return wait(b.id);
+    },
+    async delBot(i) { bots = bots.filter(b => b.id !== i); },
     async readGroup(g) { const me = groups.find(x => x.id === g)?.members.find(x => x.user_id === 'me'); if (me) me.last_read_at = new Date().toISOString(); },
     groupRoom(g, on) { groupHooks[g] = on; return { typing() {}, read() {}, close() { delete groupHooks[g]; } }; },
     async leave() { location.href = location.pathname; },

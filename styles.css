@@ -680,7 +680,7 @@ button.book-card:hover { transform: translateY(-3px); }
   .me-btn { margin-left: auto; }
   .garden { height: 380px; }
   .g-item { width: 38px; height: 38px; }
-  .chat-wrap { grid-template-columns: 1fr; height: calc(100dvh - 240px); min-height: 400px; }
+  .chat-wrap { grid-template-columns: minmax(0, 1fr); height: calc(100dvh - 240px); min-height: 400px; }
   .toasts { top: auto; bottom: 90px; right: 12px; }
   .chat-wrap.in-room .chat-list { display: none; }
   .chat-wrap:not(.in-room) .room { display: none; }
@@ -998,6 +998,75 @@ html.dark .reply-bar, html.dark .mention-pop { background: var(--surface); color
 html.dark .rp-btn { background: rgba(255,255,255,.1); }
 html.dark .bubble.photo .quote { background: var(--surface); }
 .room-head .mini:disabled, .composer .quick:disabled { opacity: .4; cursor: not-allowed; }
+/* ---------- 방장 · 채팅봇 · @모두 ---------- */
+.avatar.bot-av { background: linear-gradient(135deg, #7fd1c3, #5aa9a0); }
+.avatar.all-av { width: 28px; height: 28px; background: linear-gradient(135deg, #b9a6f5, #8f7be8); }
+.mention-pop button small { display: block; font-size: 11px; color: var(--ink-faint); }
+.bubble.bot { background: linear-gradient(135deg, #e5f7f3, #f2fbf9); border: 1.5px dashed #8fd3c6; }
+.row.bot .nick { color: #3f948a; }
+.g-people .crown { display: inline-flex; vertical-align: -2px; margin-left: 4px; }
+.room-head small svg { vertical-align: -2px; }
+.bot-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; max-height: 38vh; overflow: auto; }
+.bot-list li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; background: #f1faf8; }
+.bot-list li > div { flex: 1; min-width: 0; }
+.bot-list li b { font-size: 13px; color: #3f948a; }
+.bot-list li .rep { display: block; font-size: 11px; color: var(--ink-faint); }
+.bot-list li p { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-list li.empty { display: block; text-align: center; color: var(--ink-faint); background: none; font-size: 13px; }
+.bot-form { display: grid; gap: 10px; border-top: 1px dashed var(--line); padding-top: 12px; }
+.bot-form textarea { resize: vertical; min-height: 64px; }
+.bot-presets .chip { padding: 5px 11px; font-size: 12px; border-color: #c9ebe4; }
+.bot-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.bot-row .seg { margin: 0; }
+html.dark .bubble.bot { background: #23413c; border-color: #4f8f84; }
+html.dark .row.bot .nick, html.dark .bot-list li b { color: #8fd3c6; }
+html.dark .bot-list li { background: rgba(127, 209, 195, .1); }
+html.dark .bot-presets .chip { border-color: #3d6b63; }
+/* ---------- 취향 카드 · 내 ID ---------- */
+.uuid-row { display: flex; gap: 8px; align-items: center; }
+.uuid-row code, .pcard-id code { flex: 1; min-width: 0; font-size: 12px; padding: 8px 10px; border-radius: 10px; background: var(--snow, #f4f6ff); overflow-wrap: anywhere; user-select: all; }
+.taste-edit { justify-content: flex-start; text-align: left; white-space: normal; }
+.taste-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; margin: -2px 0 8px; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.taste-line .song { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: 12px; color: #6c5fd6; }
+.taste-line .song span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taste-line .hob { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.taste-line .hob i { font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--lav); }
+.taste-line .hob i.same { background: #ffe0ea; color: #c2416b; font-weight: 700; }
+.taste-line .hob i.more { background: none; color: var(--ink-faint); }
+.pcard-head { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+.pcard-head h2 { margin: 0; }
+.pcard-head .bio { margin: 4px 0 0; color: var(--ink-soft); font-size: 14px; }
+.pcard h3 { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 14px 0 8px; }
+.pcard-match { margin: 0 0 10px; padding: 8px 12px; border-radius: 12px; background: #fff0f4; color: #c2416b; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.pcard-song { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 16px; background: linear-gradient(135deg, #efeaff, #fdf0f6); }
+.pcard-song.same { box-shadow: 0 0 0 2px #f6a5bd; }
+.pcard-song .ic-box { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg, #a996f2, #f08fb0); flex: none; }
+.pcard-song > div { flex: 1; min-width: 0; }
+.pcard-song small { display: block; font-size: 11px; color: var(--ink-faint); }
+.pcard-song b { overflow-wrap: anywhere; }
+.pcard-song a.btn { text-decoration: none; flex: none; }
+.hob-chips .chip { background: var(--lav); }
+.hob-chips .chip.same { background: #ffe0ea; color: #c2416b; font-weight: 700; }
+.taste-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 0; }
+.taste-grid div { padding: 8px 10px; border-radius: 12px; background: #f6f4ff; }
+.taste-grid div.same { background: #fff0f4; box-shadow: inset 0 0 0 1.5px #f6a5bd; }
+.taste-grid dt { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ink-faint); }
+.taste-grid dd { margin: 2px 0 0; font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+.pcard-id { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12px; color: var(--ink-faint); }
+.pcard-id > span { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.pcard .empty { text-align: center; color: var(--ink-faint); padding: 14px 0; }
+.hob-pick .chip { padding: 5px 11px; font-size: 13px; background: var(--snow, #f4f6ff); }
+.hob-pick .chip.on { background: var(--lav); border-color: #b9a6f5; font-weight: 700; }
+.hob-add { display: flex; gap: 8px; margin-top: 8px; }
+.hob-add .input { flex: 1; min-width: 0; }
+.taste-inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.taste-inputs label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 6px; font-size: 12px; color: var(--ink-soft); }
+.taste-inputs label .input { grid-column: 1 / -1; padding: 8px 10px; font-size: 14px; }
+html.dark .uuid-row code, html.dark .pcard-id code, html.dark .taste-grid div, html.dark .hob-pick .chip { background: var(--surface); }
+html.dark .pcard-song { background: linear-gradient(135deg, #352f63, #46304f); }
+html.dark .taste-line .song { color: #c3b6ff; }
+html.dark .taste-line .hob i.same, html.dark .hob-chips .chip.same, html.dark .pcard-match, html.dark .taste-grid div.same { background: #4b3050; color: #ffb3c9; }
+html.dark .hob-pick .chip.on, html.dark .hob-chips .chip { background: var(--lav); }
 .block-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
 .block-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px dashed var(--line); }
 .block-list li b { flex: 1; font-weight: 600; font-size: 14px; }
