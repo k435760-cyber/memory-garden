@@ -891,11 +891,6 @@ function renderGarden() {
   const recent = got.slice(0, 6).map(l => `<li>${giftIcon(l, 16)} <span><b>${esc(person(l.sender_id).display_name)}</b> · ${esc(giftLabel(l))}</span><time>${ago(at(l))}</time></li>`).join('');
   const wy = wrappedYear();
   el.innerHTML = `
-    ${editing ? '' : countdownCard()}
-    ${!editing && wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
-      <span class="wb-ic">${ic('sparkle', 26, '#e77fa6')}</span>
-      <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
-      <span class="wb-go">보기 ›</span></button>` : ''}
     ${editing ? `<div class="card deco-panel">
       <div class="deco-row"><span class="label">${ic('palette', 16)} 정원 테마</span><div class="chips">${Object.entries(THEMES).map(([k, [n, t]]) => `<button type="button" class="chip ${theme === k ? 'on' : ''}" data-theme="${k}"><i class="tint-${t}"></i>${n}</button>`).join('')}</div></div>
       <div class="deco-row"><span class="label">${ic('tree', 16)} 장식 놓기 <small>${(g.decor || []).length} / ${DECOR_MAX}</small></span><div class="chips">${Object.entries(DECOR).map(([k, [n, c]]) => `<button type="button" class="chip" data-add="${k}">${ic(k, 16, c)} ${n}</button>`).join('')}</div></div>
@@ -926,7 +921,11 @@ function renderGarden() {
           <button class="btn ghost sm" id="gbOpen" style="margin-top:8px;width:100%">${ic('notebook', 15)} 방명록 열기</button>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${editing ? '' : `<div class="garden-extra">${countdownCard()}${wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
+      <span class="wb-ic">${ic('sparkle', 26, '#c4a36a')}</span>
+      <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
+      <span class="wb-go">보기 ›</span></button>` : ''}</div>`}`;
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
   $('#skyChip', el).addEventListener('click', openSettings);
   $('#gbOpen', el)?.addEventListener('click', () => openGuestbook(S.me.id));

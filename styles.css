@@ -905,12 +905,15 @@ html.modal-lock, html.modal-lock body { overflow: hidden; overscroll-behavior: n
 
 /* ---------- 올해의 정원 결산 ---------- */
 .wrapped-banner { display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 14px; padding: 14px 18px; border: 0; text-align: left; cursor: pointer;
-  background: linear-gradient(110deg, #e6defd, #ffe3ee 60%, #fff4d6); color: var(--ink); }
+  background: linear-gradient(110deg, #fffefa, #fdfaf1 60%, #f9f3e3); color: var(--ink); border: 1px solid #f0e8d4; box-shadow: 0 8px 24px rgba(150,130,90,.1); }
 .wrapped-banner .wb-ic { width: 48px; height: 48px; flex: none; border-radius: 50%; background: #fff; display: grid; place-items: center; animation: twinkle 2.4s ease-in-out infinite; }
-.wrapped-banner b { display: block; font-family: var(--hand); font-size: 24px; color: #5b5fb3; }
+.wrapped-banner b { display: block; font-family: var(--hand); font-size: 24px; color: #6b5b43; }
+@media (max-width: 720px) { .wrapped-banner b { font-size: 20px; } .wrapped-banner { padding: 14px; gap: 12px; } .wrapped-banner .wb-ic { width: 42px; height: 42px; } }
 .wrapped-banner small { display: block; color: var(--ink-soft); font-size: 13px; }
 .wrapped-banner > span:nth-child(2) { flex: 1; min-width: 0; }
-.wrapped-banner .wb-go { flex: none; font-size: 14px; color: #c45c84; font-weight: 700; }
+.wrapped-banner .wb-go { flex: none; font-size: 14px; color: #9c8458; font-weight: 700; }
+.wrapped-banner small { color: #a3927a; }
+.wrapped-banner .wb-ic { box-shadow: inset 0 0 0 1px #efe6d1; }
 @keyframes twinkle { 50% { transform: scale(1.08) rotate(8deg); } }
 .wrapped { display: grid; justify-items: center; gap: 12px; }
 .wrapped-loading { display: grid; justify-items: center; gap: 10px; padding: 70px 0; color: var(--ink-soft); }
@@ -1156,15 +1159,27 @@ html.dark .hob-pick .chip.on, html.dark .hob-chips .chip { background: var(--lav
 .block-list .avatar { width: 32px; height: 32px; font-size: 13px; }
 
 /* 새해 카운트다운 */
-.ny-card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 20px; margin-bottom: 14px; background: linear-gradient(115deg, #2f3570, #574a9e 55%, #8a5ea8); color: #fff; border: 0; }
+.garden-extra { margin-top: 14px; }
+.garden-extra:empty { display: none; }
+.ny-card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 20px; margin-bottom: 14px; background: linear-gradient(115deg, #fffefa, #fdfaf1 55%, #f9f3e3); color: #6b5b43; border: 1px solid #f0e8d4; box-shadow: 0 8px 24px rgba(150,130,90,.1); }
 .ny-text small { display: flex; align-items: center; gap: 5px; font-size: 13px; opacity: .85; }
 .ny-text b { font-family: var(--hand); font-size: 30px; line-height: 1.1; }
 .ny-clock { display: flex; gap: 8px; margin-left: auto; }
-.ny-clock span { display: grid; justify-items: center; min-width: 58px; padding: 6px 4px; border-radius: 14px; background: rgba(255,255,255,.14); }
+.ny-clock span { display: grid; justify-items: center; min-width: 58px; padding: 6px 4px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px #efe6d1; }
+.ny-clock b { color: #6b5b43; }
+.ny-clock i { color: #a3927a; opacity: 1; }
+.ny-text small { color: #a3927a; }
+.ny-text b { color: #6b5b43; }
 .ny-clock b { font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .ny-clock i { font-style: normal; font-size: 11px; opacity: .8; }
-.ny-card .btn { background: #fff; color: #574a9e; }
-.ny-card.hny { background: linear-gradient(115deg, #ff9fb4, #a993f0 60%, #7fb3f2); }
+.ny-card .btn { background: #f3ecdb; color: #6b5b43; box-shadow: inset 0 0 0 1px #e8dcc2; }
+.ny-card .btn:hover { background: #ece2cb; }
+.ny-card.hny { background: linear-gradient(115deg, #fffdf6, #fbf5e6 60%, #f6eed9); }
+html.dark .ny-card { background: linear-gradient(115deg, #34322c, #3b3830 55%, #423e34); color: #f4eedf; border-color: #4a463b; box-shadow: none; }
+html.dark .ny-clock span { background: rgba(255,250,235,.06); box-shadow: inset 0 0 0 1px #4a463b; }
+html.dark .ny-clock b, html.dark .ny-text b { color: #f6f0e0; }
+html.dark .ny-text small, html.dark .ny-clock i { color: #c9bea4; }
+html.dark .ny-card .btn { background: #f1e9d6; color: #3d382d; box-shadow: none; }
 @media (max-width: 720px) {
   .ny-card { gap: 10px; padding: 14px; }
   .ny-clock { margin-left: 0; width: 100%; justify-content: space-between; }
@@ -1321,7 +1336,11 @@ html.dark .garden-sub { color: #6b7299; }
 html.dark .garden.sky-night .garden-sub { color: #c9c8ec; }
 html.dark .sky-chip { background: rgba(255, 255, 255, .72); color: #3a4166; border-color: rgba(255, 255, 255, .9); }
 html.dark .sky-chip:hover { background: #fff; }
-html.dark .wrapped-banner { background: linear-gradient(110deg, #3a3368, #4b3050 60%, #4b4330); }
+html.dark .wrapped-banner { background: linear-gradient(110deg, #34322c, #3b3830 60%, #423e34); border-color: #4a463b; box-shadow: none; }
+html.dark .wrapped-banner b { color: #f6f0e0 !important; }
+html.dark .wrapped-banner .wb-go { color: #e2d3ad !important; }
+html.dark .wrapped-banner small { color: #c9bea4; }
+html.dark .wrapped-banner .wb-ic { background: #2c2a25 !important; box-shadow: none; }
 html.dark .sb-count { background: linear-gradient(135deg, #383368, #4b3050); }
 html.dark .couples-card { background: linear-gradient(120deg, rgba(38, 42, 78, .85), rgba(75, 48, 80, .85)); }
 html.dark .wrapped-banner .wb-ic, html.dark .ver-badge span { background: #2c315a; }
