@@ -81,6 +81,8 @@ const isActive = () => S.profile?.status === 'active';
 // 보낼 수 없을 때 안내: 이용 정지 / 법정대리인 동의 대기
 const notActiveMsg = what => S.profile?.status === 'suspended' ? `이용이 정지된 계정이라 ${what} 수 없어요` : `법정대리인 동의가 확인되면 ${what} 수 있어요`;
 const isBlocked = id => S.blocked.has(id);
+const isOp = id => !!S.admins?.has(id);
+const opTag = id => isOp(id) ? `<span class="op-tag" title="Memory Garden 운영자">${ic('lock', 10)} 운영자</span>` : '';
 const others = () => [...S.people.values()].filter(p => p.id !== S.me.id && !isBlocked(p.id));
 // 팔로우·친한 친구
 const followersOf = id => S.social.follows.filter(f => f.followee === id && f.follower !== id && !isBlocked(f.follower) && S.people.has(f.follower)).map(f => f.follower);
@@ -2356,6 +2358,7 @@ function poke(to, el) {
 // 상대에게는 차단 사실을 알리지 않는다.
 async function blockUser(id, confirmFirst = true) {
   const n = person(id).display_name;
+  if (isOp(id)) { toast('운영자는 차단할 수 없어요. 문제가 있으면 신고해 주세요', 'lock'); return false; }
   if (confirmFirst && !(await ask({ title: `${n}님을 차단할까요?`, icon: 'ban', ok: '차단하기', danger: true,
     text: '· 서로 메시지, 편지, 선물, 눈뭉치를 보낼 수 없어요\n· 친구 목록과 대화 목록에서 숨겨져요\n· 커플 공개 중이거나 신청이 오가고 있었다면 해제돼요\n· 상대에게는 알리지 않아요\n설정 → 차단한 친구에서 언제든 해제할 수 있어요.' }))) return false;
   try {
@@ -2415,7 +2418,7 @@ function renderFriends() {
     <div class="seg friend-modes">${FRIEND_MODES.map(([k, n]) => `<button type="button" data-fmode="${k}" class="${mode === k ? 'on' : ''}" aria-pressed="${mode === k}">${n}<small>${all.filter(FRIEND_FILTER[k]).length}</small></button>`).join('')}</div>
     ${list.length ? `<div class="friends">${list.map(p => `
       <div class="card friend ${isClose(p.id) ? 'is-close' : ''}">
-        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${moodChip(p.id)}${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
+        <div class="friend-top">${avatar(p)}<div><b>${esc(p.display_name)}${starMark(p.id)}</b>${opTag(p.id)}${moodChip(p.id)}${multiTag(p.id)}${coupleWith(p.id) ? `<span class="couple-tag">${ic('heart', 11)} ${esc(person(coupleWith(p.id)).display_name)}님과 커플</span>` : ''}<small data-seen="${esc(p.id)}" data-dot="1">${seenHTML(p.id, true)}</small></div>
           <button type="button" class="kebab" data-a="more" data-id="${esc(p.id)}" title="더 보기" aria-label="${esc(p.display_name)}님 메뉴">${ic('more', 20)}</button></div>
         <p class="bio">${esc(p.bio || '')}</p>
         ${tasteLine(p)}
@@ -2498,7 +2501,7 @@ async function friendMenu(id, anchor) {
     { v: 'close', label: isClose(id) ? '친한 친구에서 빼기' : '친한 친구로 표시', sub: '나만 볼 수 있어요', html: menuIc('star', '#f0b429') },
     ...(followsMe(id) ? [{ v: 'unfollower', label: '팔로워에서 삭제', sub: '상대에게 알리지 않아요', html: menuIc('x') }] : []),
     { group: '관리', v: 'report', label: '대화 신고', html: menuIc('flag') },
-    { v: 'block', label: isBlocked(id) ? '차단 해제' : '차단하기', sub: '상대에게 알리지 않아요', html: menuIc('ban', null, 'danger') },
+    ...(isOp(id) && !isBlocked(id) ? [] : [{ v: 'block', label: isBlocked(id) ? '차단 해제' : '차단하기', sub: '상대에게 알리지 않아요', html: menuIc('ban', null, 'danger') }]),
   ] });
   if (!v) return;
   if (GIFTS[v]) quickGift(id, v, anchor);
@@ -2538,7 +2541,7 @@ async function friendsMenu() {
 // 신고 처리 · 회원 이용 정지/해제 · 법정대리인 동의 승인 · 조치 기록. 서버 함수가 관리자인지 다시 확인한다.
 const ADMIN_STATUS = { active: ['이용 중', 'ok'], guardian_pending: ['동의 대기', 'wait'], suspended: ['정지', 'bad'] };
 const REPORT_STATUS = [['open', '접수'], ['reviewing', '확인 중'], ['closed', '처리 완료']];
-const ADMIN_ACTIONS = { unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
+const ADMIN_ACTIONS = { grant_admin: '관리자 지정', revoke_admin: '관리자 해제', unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
 let adminState = { tab: 'reports', q: '', all: false, blockUser: null };
 const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${t}</span>`; };
 async function openAdmin(tab = adminState.tab) {
@@ -2611,11 +2614,24 @@ async function drawAdminUsers(out) {
       <div class="ui-main"><b>${esc(u.display_name)}${u.is_admin ? ` <span class="st-badge admin">관리자</span>` : ''}${u.id === S.me.id ? ' <small>(나)</small>' : ''}</b> ${stBadge(u.status)}
         <small>가입 ${esc(new Date(u.created_at).toLocaleDateString('ko-KR'))} · 최근 접속 ${u.last_seen_at ? esc(ago(u.last_seen_at)) : '없음'}${u.reported ? ` · <b class="rep-n">신고 ${u.reported}건</b>` : ''}${u.blocks ? ` · <button type="button" class="link-btn underline" data-ublocks="${esc(u.id)}" data-uname="${esc(u.display_name)}">차단 ${u.blocks}건</button>` : ''}</small>
         ${u.status === 'guardian_pending' ? `<small class="guard">법정대리인: ${esc(u.guardian_name || '-')} · ${esc(u.guardian_contact || '-')}${u.guardian_requested_at ? ` · 요청 ${esc(ago(u.guardian_requested_at))}` : ''}</small>` : ''}
-        <button type="button" class="link-btn uid" data-copy="${esc(u.id)}" title="ID 복사">${esc(u.id)}</button></div>
+        <button type="button" class="link-btn uid" data-copy="${esc(u.id)}" title="ID 복사">${esc(u.id)}</button>
+        ${u.id === S.me.id ? '' : u.is_admin ? `<button type="button" class="link-btn underline adm-x" data-revoke="${esc(u.id)}" data-uname="${esc(u.display_name)}">관리자 해제</button>`
+          : u.status === 'active' ? `<button type="button" class="link-btn underline adm-x" data-grant="${esc(u.id)}" data-uname="${esc(u.display_name)}">관리자로 정하기</button>` : ''}</div>
       ${u.is_admin || u.id === S.me.id ? '' : u.status === 'active' ? `<button type="button" class="btn ghost sm danger" data-ust="suspended" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">정지</button>`
         : `<button type="button" class="btn sm" data-ust="active" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">${u.status === 'guardian_pending' ? '승인' : '해제'}</button>`}
     </li>`).join('')}</ul>` : '<p class="empty">찾는 회원이 없어요</p>';
     $$('[data-copy]', box).forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy, 'ID를 복사했어요')));
+    $$('[data-grant]', box).forEach(b => b.addEventListener('click', async () => {
+      if (!(await ask({ title: `${b.dataset.uname}님을 관리자로 정할까요?`, icon: 'lock', ok: '관리자로 정하기',
+        text: '· 신고 처리, 이용 정지, 차단 해제, 관리자 지정을 할 수 있게 돼요\n· 그 사람을 차단해 둔 기록은 풀리고, 앞으로 아무도 차단할 수 없어요\n· 다음에 들어오면 관리자가 되었다고 알려 줘요' }))) return;
+      try { await api.adminGrant(b.dataset.grant); S.admins = new Set(await api.adminIds()); toast(`${esc(b.dataset.uname)}님을 관리자로 정했어요`, 'lock'); draw(); }
+      catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    }));
+    $$('[data-revoke]', box).forEach(b => b.addEventListener('click', async () => {
+      if (!(await ask({ title: `${b.dataset.uname}님의 관리자 권한을 해제할까요?`, icon: 'lock', ok: '해제', danger: true, text: '관리자 메뉴를 더는 쓸 수 없게 돼요. 기록에 남아요.' }))) return;
+      try { await api.adminRevoke(b.dataset.revoke); S.admins = new Set(await api.adminIds()); toast('관리자 권한을 해제했어요', 'check'); draw(); }
+      catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+    }));
     $$('[data-ublocks]', box).forEach(b => b.addEventListener('click', () => { adminState.blockUser = { id: b.dataset.ublocks, name: b.dataset.uname }; openAdmin('blocks'); }));
     $$('[data-ust]', box).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) draw(); }));
   };
@@ -2705,7 +2721,7 @@ function openProfileCard(id) {
   const empty = !p.fav_song && !h.length && !Object.keys(t).length;
   const yt = q => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
   const body = openModal(`<div class="pcard">
-    <div class="pcard-head">${avatar(p, 'big')}<div><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}</h2>${moodChip(id)}${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}</div></div>
+    <div class="pcard-head">${avatar(p, 'big')}<div><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}</h2>${opTag(id)}${moodChip(id)}${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}</div></div>
     ${!me && shared ? `<p class="pcard-match">${ic('heart', 14, '#f0739a')} 나와 취향이 <b>${shared}개</b> 겹쳐요</p>` : ''}
     ${p.fav_song ? `<div class="pcard-song${sameSong ? ' same' : ''}"><span class="ic-box">${ic('music', 20, '#fff')}</span><div><small>좋아하는 노래</small><b>${esc(p.fav_song)}</b></div>
       <a class="btn ghost sm" href="${esc(yt(p.fav_song))}" target="_blank" rel="noopener noreferrer">${ic('play', 14)} 들어 보기</a></div>` : ''}
@@ -3209,7 +3225,16 @@ async function start() {
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
     api.multi().then(m => { S.multi = m; refreshFriends(); }).catch(() => {});
-    api.isAdmin().then(a => { S.admin = a; if (a && S.tab === 'settings') render(); }).catch(() => {});
+    api.isAdmin().then(async a => {
+      S.admin = a; if (a && S.tab === 'settings') render();
+      const w = a && await api.adminWelcome().catch(() => null);
+      if (w) {
+        await ask({ title: '관리자가 되었어요', icon: 'lock', alert: true, ok: '관리자 메뉴 열기',
+          text: `${w.by ? `${w.by}님이 ` : ''}Memory Garden 관리자로 정해 주었어요.\n· 설정 → 관리자 에서 신고 처리, 회원 관리, 차단 관리를 할 수 있어요\n· 모든 조치는 기록으로 남고 다른 관리자도 볼 수 있어요\n· 관리자는 다른 회원이 차단할 수 없어요` });
+        setTab('settings'); openAdmin('reports');
+      }
+    }).catch(() => {});
+    api.adminIds().then(ids => { S.admins = new Set(ids); refreshFriends(); }).catch(() => {});
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
     reloadSocial();
     api.guestbook(S.me.id).then(g => { S.gb = g; if (S.tab === 'garden' && !S.editing) renderGarden(); }).catch(() => {});

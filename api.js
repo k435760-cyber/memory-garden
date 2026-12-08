@@ -179,6 +179,10 @@ export async function createSupabaseApi() {
     // 관리자 (서버가 관리자인지 확인한다)
     async isAdmin() { return !!ok(await sb.rpc('mg_is_admin')); },
     async myStatus() { return ok(await sb.rpc('mg_my_status')); },
+    async adminIds() { return ok(await sb.rpc('mg_admin_ids')) || []; },
+    async adminWelcome() { return ok(await sb.rpc('mg_admin_welcome')); },
+    async adminGrant(u) { ok(await sb.rpc('mg_admin_grant', { p_user: u })); },
+    async adminRevoke(u) { ok(await sb.rpc('mg_admin_revoke', { p_user: u })); },
     async adminBlocks(u) { return ok(await sb.rpc('mg_admin_blocks', { p_user: u || null })); },
     async adminUnblock(a, b) { ok(await sb.rpc('mg_admin_unblock', { p_blocker: a, p_blocked: b })); },
     async adminBanned() { return ok(await sb.rpc('mg_admin_banned')); },
@@ -321,6 +325,7 @@ export function createDemoApi() {
   const adminReports = [{ id: 'r1', reporter_id: 'u3', reporter_name: '하린', target_id: 'u2', target_name: '도현', reason: 'spam', detail: '같은 광고 링크를 계속 보내요', status: 'open', created_at: t(90), closed_at: null,
     evidence: [{ id: 'dm-x1', from: 'u2', body: '지금 가입하면 선물 드려요 → 링크', at: t(95), image: null, file: null, group: null }, { id: 'dm-x2', from: 'u3', body: '이거 뭐야?', at: t(94), image: null, file: null, group: null }] }];
   const adminLog = [];
+  const admins = new Set(['me', 'u3']);
   const otherBlocks = [{ blocker: 'u2', blocked: 'u4', created_at: t(400) }];
   const banned = [{ user_id: '3f1c2b9e-0d4a-4c7e-9a51-2b8e6f0c7d13', created_at: t(4000), has_profile: false }];
   const sys = (g, body) => { const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body, created_at: new Date().toISOString() }; gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30); };
@@ -558,6 +563,11 @@ export function createDemoApi() {
     },
     // 관리자 (데모: 미리보기에서는 관리자로 보여 준다)
     async isAdmin() { return true; },
+    async adminIds() { return [...admins]; },
+    // 미리보기: ?newadmin=1 로 '관리자가 되었어요' 알림을 볼 수 있다
+    async adminWelcome() { return new URLSearchParams(location.search).get('newadmin') ? { by: '김운영', at: new Date().toISOString() } : null; },
+    async adminGrant(u) { if (admins.has(u)) throw new Error('이미 관리자예요'); admins.add(u); adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: u, target_name: people.find(p => p.id === u)?.display_name, action: 'grant_admin', note: null, created_at: new Date().toISOString() }); },
+    async adminRevoke(u) { if (u === 'me') throw new Error('내 관리자 권한은 다른 관리자만 해제할 수 있어요'); admins.delete(u); adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: u, target_name: people.find(p => p.id === u)?.display_name, action: 'revoke_admin', note: null, created_at: new Date().toISOString() }); },
     // 미리보기: ?suspended=1 로 정지된 계정 화면을 볼 수 있다
     async myStatus() { return new URLSearchParams(location.search).get('suspended') ? 'suspended' : people[0].status; },
     async adminBlocks(u) {
@@ -575,7 +585,7 @@ export function createDemoApi() {
     async adminUsers(q) {
       q = (q || '').trim().toLowerCase();
       return wait(people.filter(p => !q || p.display_name.toLowerCase().includes(q) || p.id === q).map(p => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url, status: p.status, created_at: p.created_at, last_seen_at: p.last_seen_at,
-        reported: adminReports.filter(r => r.target_id === p.id).length, is_admin: p.id === 'me', blocks: [...blocks.map(b => ({ blocker: 'me', blocked: b.blocked })), ...otherBlocks].filter(b => b.blocker === p.id || b.blocked === p.id).length, ...(p.status === 'guardian_pending' ? { guardian_name: '김보호', guardian_contact: '010-0000-0000', guardian_requested_at: t(300) } : {}) })));
+        reported: adminReports.filter(r => r.target_id === p.id).length, is_admin: admins.has(p.id), blocks: [...blocks.map(b => ({ blocker: 'me', blocked: b.blocked })), ...otherBlocks].filter(b => b.blocker === p.id || b.blocked === p.id).length, ...(p.status === 'guardian_pending' ? { guardian_name: '김보호', guardian_contact: '010-0000-0000', guardian_requested_at: t(300) } : {}) })));
     },
     async adminSetStatus(u, st, note) {
       if (u === 'me') throw new Error('내 계정은 바꿀 수 없어요');
