@@ -745,7 +745,9 @@ function renderSidebar() {
   const mine = myCouple();
   sb.innerHTML = `
     <div class="sb-me">${avatar(me)}<div><b>${esc(me.display_name)}</b><small>${mine ? `${ic('heart', 12, '#f0739a')} ${esc(person(partnerOf(mine)).display_name)}님과 커플` : esc(me.bio || '나의 겨울 정원')}</small></div></div>
-    <button type="button" class="sb-mood" id="sbMood">${moodOf(S.profile) ? moodChip(me.id) : `${ic('sparkle', 14)} 상태 메시지 남기기`}</button>
+    ${(() => { const m = moodOf(S.profile);
+      return m ? `<button type="button" class="sb-mood on" id="sbMood" title="상태 메시지 바꾸기"><span class="sbm-ic">${ic(m.mood_icon || 'sparkle', 14)}</span><span class="sbm-txt">${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span><span class="sbm-pen">${ic('pen', 13)}</span></button>`
+        : `<button type="button" class="sb-mood" id="sbMood"><span class="sbm-ic">${ic('sparkle', 14)}</span><span class="sbm-txt">상태 메시지 남기기</span></button>`; })()}
     <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
     ${countdownMini()}`;
   $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
