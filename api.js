@@ -294,11 +294,11 @@ export function createDemoApi() {
   const me = { id: 'me', email: 'demo@example.com', user_metadata: { full_name: '나', avatar_url: '' } };
   const people = [
     { id: 'me', display_name: '눈사람 하나', bio: '겨울이 제일 좋아요', status: 'active', fav_song: '아이유 - 겨울잠', hobbies: ['산책', '사진', '베이킹'], tastes: { season: '겨울', drink: '핫초코', mbti: 'INFP' } },
-    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중', fav_song: '성시경 - 눈의 꽃', hobbies: ['산책', '뜨개질', '보드게임', '베이킹'], tastes: { food: '떡볶이', drink: '핫초코', season: '겨울', color: '라벤더', mbti: 'ENFP', movie: '러브레터' } },
+    { id: 'u1', display_name: '서윤', bio: '귤 까먹는 중', status: 'active', cover: 'blossom', mood_icon: 'snowflake', mood_text: '눈 오는 거 구경 중', fav_song: '성시경 - 눈의 꽃', hobbies: ['산책', '뜨개질', '보드게임', '베이킹'], tastes: { food: '떡볶이', drink: '핫초코', season: '겨울', color: '라벤더', mbti: 'ENFP', movie: '러브레터' } },
     { id: 'u2', display_name: '도현', bio: '첫눈 오면 연락해', status: 'active', mood_icon: 'book', mood_text: null, fav_song: 'Wham! - Last Christmas', hobbies: ['축구', '게임'], tastes: { food: '치킨', season: '여름' } },
-    { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active', hobbies: ['식물 키우기', '사진'], tastes: { place: '식물원', color: '연두' } },
+    { id: 'u3', display_name: '하린', bio: '꽃 키우는 사람', status: 'active', avatar_url: 'mg:bunny:mint', hobbies: ['식물 키우기', '사진'], tastes: { place: '식물원', color: '연두' } },
     { id: 'u4', display_name: '지우', bio: '', status: 'active' },
-  ].map(p => ({ avatar_url: null, last_seen_at: t(3), created_at: t(9000), fav_song: null, hobbies: [], tastes: {}, ...p }));
+  ].map(p => ({ avatar_url: null, cover: null, last_seen_at: t(3), created_at: t(9000), fav_song: null, hobbies: [], tastes: {}, ...p }));
   // 데모용 손글씨: 하트와 물결
   const heartPts = []; for (let a = 0; a <= Math.PI * 2 + .01; a += .12) { const x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a); heartPts.push(Math.round(300 + x * 6), Math.round(170 - y * 6)); }
   const wave = []; for (let x = 120; x <= 480; x += 12) wave.push(x, Math.round(320 + Math.sin(x / 22) * 12));

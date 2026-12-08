@@ -98,11 +98,100 @@ const sendErr = ex => /row-level security|violates/i.test(ex?.message || '') ? '
 // 프로필 사진은 Google 프로필 사진과 이 서비스 저장소의 사진만 그린다 (서버도 같은 규칙으로 막음)
 const AV_OK = new RegExp('^(https://lh[3-6]\\.googleusercontent\\.com/|' + CONFIG.SUPABASE_URL.replace(/[.]/g, '\\.') + '/storage/v1/object/public/mg-avatars/|data:image/(webp|jpeg|png);base64,)');
 
+// 기본 캐릭터 (viewBox 0 0 40 40, 배경색 위에 그린다)
+const CH_INK = '#3b3350';
+const chEyes = (y = 22, dx = 5) => `<circle cx="${20 - dx}" cy="${y}" r="1.7" fill="${CH_INK}"/><circle cx="${20 + dx}" cy="${y}" r="1.7" fill="${CH_INK}"/><circle cx="${20 - dx + .6}" cy="${y - .6}" r=".5" fill="#fff"/><circle cx="${20 + dx + .6}" cy="${y - .6}" r=".5" fill="#fff"/>`;
+const chBlush = (y = 25.6, dx = 7.6) => `<ellipse cx="${20 - dx}" cy="${y}" rx="2.1" ry="1.2" fill="#ff8fab" opacity=".55"/><ellipse cx="${20 + dx}" cy="${y}" rx="2.1" ry="1.2" fill="#ff8fab" opacity=".55"/>`;
+const chSmile = (y = 25.4) => `<path d="M18.4 ${y}q1.6 1.5 3.2 0" fill="none" stroke="${CH_INK}" stroke-width="1.1" stroke-linecap="round"/>`;
+const CHARS = {
+  snowman: ['눈사람', `<circle cx="20" cy="40" r="13" fill="#fff"/><circle cx="20" cy="22" r="10.5" fill="#fff"/>
+    <rect x="13" y="6.5" width="14" height="8" rx="1.6" fill="${CH_INK}"/><rect x="10" y="13" width="20" height="3" rx="1.5" fill="${CH_INK}"/><rect x="13" y="12" width="14" height="1.6" fill="#e86a8a"/>
+    ${chEyes(21.5, 4.2)}<path d="M20 24l5.5 1.3-5.5 1.3z" fill="#f29a4a"/>${chBlush(25.5, 6.6)}
+    <path d="M9 31.5q11 4.5 22 0v3.2q-11 4.5-22 0z" fill="#e86a8a"/><rect x="24" y="33" width="3.4" height="7" rx="1.2" fill="#d9557a"/>`],
+  bear: ['곰', `<circle cx="10.5" cy="13" r="5" fill="#c8936a"/><circle cx="29.5" cy="13" r="5" fill="#c8936a"/><circle cx="10.5" cy="13" r="2.4" fill="#ecc19a"/><circle cx="29.5" cy="13" r="2.4" fill="#ecc19a"/>
+    <ellipse cx="20" cy="24" rx="12.5" ry="11.5" fill="#c8936a"/><ellipse cx="20" cy="27.6" rx="5.4" ry="4.1" fill="#f3d6b8"/>${chEyes(21.5, 5.4)}
+    <ellipse cx="20" cy="25.9" rx="1.8" ry="1.25" fill="${CH_INK}"/><path d="M18.6 28.2q1.4 1.1 2.8 0" fill="none" stroke="${CH_INK}" stroke-width="1" stroke-linecap="round"/>${chBlush(26.8, 8.4)}`],
+  cat: ['고양이', `<path d="M8.5 19L10 6.5l9 6.5z" fill="#f6f1ea"/><path d="M31.5 19L30 6.5l-9 6.5z" fill="#f6f1ea"/><path d="M10.6 15l.8-5.6 4.2 3.2z" fill="#ffb7c8"/><path d="M29.4 15l-.8-5.6-4.2 3.2z" fill="#ffb7c8"/>
+    <ellipse cx="20" cy="24.5" rx="12.8" ry="11.3" fill="#f6f1ea"/><path d="M20 13.4q3.2 0 5 1.8l-2.2 3.4-2.8-1.4-2.8 1.4-2.2-3.4q1.8-1.8 5-1.8z" fill="#f2b36b"/>
+    ${chEyes(22.5, 5.2)}<path d="M19 25.3h2l-1 1.1z" fill="#ff8fab"/><path d="M17.8 26.9q1.1 1 2.2 0q1.1 1 2.2 0" fill="none" stroke="${CH_INK}" stroke-width=".9" stroke-linecap="round"/>
+    <path d="M6 24.5l6 1M6 28l6-.6M34 24.5l-6 1M34 28l-6-.6" stroke="${CH_INK}" stroke-width=".6" opacity=".45"/>${chBlush(27, 8.2)}`],
+  bunny: ['토끼', `<ellipse cx="14.5" cy="10" rx="3.6" ry="9" fill="#fff" transform="rotate(-8 14.5 10)"/><ellipse cx="25.5" cy="10" rx="3.6" ry="9" fill="#fff" transform="rotate(8 25.5 10)"/>
+    <ellipse cx="14.5" cy="10.5" rx="1.7" ry="6.2" fill="#ffc3d1" transform="rotate(-8 14.5 10.5)"/><ellipse cx="25.5" cy="10.5" rx="1.7" ry="6.2" fill="#ffc3d1" transform="rotate(8 25.5 10.5)"/>
+    <ellipse cx="20" cy="26" rx="12" ry="10.6" fill="#fff"/>${chEyes(24, 5)}<ellipse cx="20" cy="27" rx="1.3" ry=".9" fill="#ff8fab"/><path d="M18.6 28.3q1.4 1.1 2.8 0" fill="none" stroke="${CH_INK}" stroke-width=".9" stroke-linecap="round"/>${chBlush(28.2, 7.8)}`],
+  penguin: ['펭귄', `<ellipse cx="20" cy="26" rx="14" ry="14.5" fill="#46507a"/><path d="M20 15.5q-3 0-4.6 2.6-3.9-.4-5 3.6-.8 5.2 1.6 9.3 3.4 5.4 8 5.4t8-5.4q2.4-4.1 1.6-9.3-1.1-4-5-3.6-1.6-2.6-4.6-2.6z" fill="#fff"/>
+    ${chEyes(23, 4.6)}<path d="M17.8 25.6h4.4l-2.2 2.4z" fill="#f6a23a"/>${chBlush(27.3, 8)}<path d="M9.6 16.2q.6-9.6 10.4-9.6t10.4 9.6z" fill="#e86a8a"/><rect x="9" y="14.4" width="22" height="3.4" rx="1.7" fill="#f6a5bd"/><circle cx="20" cy="6.4" r="2.6" fill="#fff"/>`],
+  chick: ['병아리', `<path d="M20 13q-.6-4.4 1.6-6.4M20 13q1.6-3.4 4.6-4" fill="none" stroke="#f2b33a" stroke-width="1.8" stroke-linecap="round"/>
+    <ellipse cx="20" cy="25" rx="12.8" ry="12.4" fill="#ffd95e"/>${chEyes(22.5, 5)}<path d="M17.6 25.2l2.4-1.6 2.4 1.6-2.4 1.8z" fill="#f2922f"/>${chBlush(26.6, 8.2)}
+    <path d="M7.6 28q-2.4-2-1.4-5.4 2.6.8 3.6 3" fill="#f6c847"/><path d="M32.4 28q2.4-2 1.4-5.4-2.6.8-3.6 3" fill="#f6c847"/>`],
+  fox: ['여우', `<path d="M7 9l4.5 12 8-7.5z" fill="#f08c4a"/><path d="M33 9l-4.5 12-8-7.5z" fill="#f08c4a"/><path d="M9.6 12.6l2.6 6.4 3.4-3.2z" fill="#4a3a44"/><path d="M30.4 12.6l-2.6 6.4-3.4-3.2z" fill="#4a3a44"/>
+    <path d="M20 13q9.5 0 12 8.5.8 3.4-2.8 6.2L20 34.5l-9.2-6.8Q7.2 24.9 8 21.5 10.5 13 20 13z" fill="#f08c4a"/>
+    <path d="M8.4 23.4q5.4-.4 8.4 3.6L20 34.5l3.2-7.5q3-4 8.4-3.6-.4 2.6-2.4 4.3L20 34.5l-9.2-6.8q-2-1.7-2.4-4.3z" fill="#fff"/>
+    ${chEyes(22, 5.2)}<ellipse cx="20" cy="30.8" rx="1.7" ry="1.2" fill="${CH_INK}"/>${chBlush(26.4, 8.6)}`],
+  sprout: ['새싹', `<path d="M20 15V8.5" stroke="#4fa86b" stroke-width="1.8" stroke-linecap="round"/><path d="M20 10q-1-5.5-7-5.6.4 5.8 7 5.6z" fill="#7fcf8f"/><path d="M20 9.6q1.2-4.8 6.6-4.6-.6 5-6.6 4.6z" fill="#9ee0a6"/>
+    <ellipse cx="20" cy="26" rx="12.4" ry="11.4" fill="#fff6dc"/>${chEyes(24, 5)}${chSmile(27)}${chBlush(27.6, 7.8)}`],
+};
+const CHAR_COLORS = { sky: '#8fc9f2', pink: '#f5a3c2', lav: '#b9a6f5', mint: '#7fd3ad', butter: '#f4c27a', peach: '#f2a28a', snow: '#dfe7f7', night: '#4b4a7a' };
+const CHAR_KEYS = Object.keys(CHARS);
+// 사진이 없으면 사람마다 정해지는 기본 캐릭터, 'mg:<캐릭터|letter>:<색>' 이면 고른 캐릭터(또는 이름 첫 글자)
+function charOf(p) {
+  const m = /^mg:([a-z]+):([a-z]+)$/.exec(p?.avatar_url || '');
+  if (m && (CHARS[m[1]] || m[1] === 'letter') && CHAR_COLORS[m[2]]) return { c: m[1], col: m[2], picked: true };
+  const h = hash(p?.id || '?');
+  return { c: CHAR_KEYS[(h >>> 5) % CHAR_KEYS.length], col: Object.keys(CHAR_COLORS)[h % 6], picked: false };
+}
+const charSVG = c => `<svg viewBox="0 0 40 40" aria-hidden="true">${CHARS[c][1]}</svg>`;
 function avatar(p, cls = '') {
   const on = S.online.has(p.id) && p.id !== S.me?.id ? ' online' : '';
   const url = typeof p.avatar_url === 'string' && AV_OK.test(p.avatar_url) ? p.avatar_url : null;
-  const inner = url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : esc((p.display_name || '?').trim().slice(0, 1));
-  return `<span class="avatar${on} ${cls}" data-uid="${esc(p.id)}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}">${inner}</span>`;
+  if (url) return `<span class="avatar${on} ${cls}" data-uid="${esc(p.id)}" style="background:${AV_COLORS[hash(p.id) % AV_COLORS.length]}"><img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy"></span>`;
+  const ch = charOf(p);
+  return `<span class="avatar${on} ${cls}${ch.c === 'letter' ? '' : ' char'}" data-uid="${esc(p.id)}" style="background:${CHAR_COLORS[ch.col]}">${ch.c === 'letter' ? esc((p.display_name || '?').trim().slice(0, 1)) : charSVG(ch.c)}</span>`;
+}
+// 프로필 카드 배경
+const COVERS = {
+  snow: ['눈 내리는 밤', 'radial-gradient(circle at 20% 30%, #fff 0 1.4px, transparent 2px) 0 0/34px 34px, radial-gradient(circle at 70% 70%, rgba(255,255,255,.6) 0 1.2px, transparent 1.8px) 0 0/22px 22px, linear-gradient(160deg, #5a63b8, #9a8fe0)'],
+  blossom: ['벚꽃', 'radial-gradient(circle at 30% 40%, rgba(255,255,255,.7) 0 2.2px, transparent 2.8px) 0 0/30px 30px, linear-gradient(135deg, #ffd6e4, #f6a9c5 60%, #e5bdf3)'],
+  sky: ['맑은 하늘', 'radial-gradient(ellipse 34px 12px at 25% 40%, rgba(255,255,255,.9) 98%, transparent) 0 0/140px 70px, linear-gradient(180deg, #8ecbf8, #d9efff)'],
+  mint: ['민트 숲', 'radial-gradient(circle at 50% 50%, rgba(255,255,255,.35) 0 3px, transparent 3.5px) 0 0/26px 26px, linear-gradient(135deg, #c3f1dd, #79cfa6)'],
+  sunset: ['노을', 'linear-gradient(160deg, #ffbf8f, #f590b2 55%, #a68ef0)'],
+  aurora: ['오로라', 'linear-gradient(160deg, #262b5e, #33688c 45%, #6edfb6 75%, #b9a6f5)'],
+  star: ['별빛', 'radial-gradient(circle at 15% 25%, #fff6c4 0 1.3px, transparent 1.8px) 0 0/40px 40px, radial-gradient(circle at 60% 75%, rgba(255,255,255,.7) 0 1px, transparent 1.5px) 0 0/26px 26px, linear-gradient(180deg, #1f2350, #47438a)'],
+  cocoa: ['코코아', 'radial-gradient(circle at 50% 50%, rgba(255,255,255,.3) 0 2px, transparent 2.6px) 0 0/24px 24px, linear-gradient(135deg, #f4dcc5, #c79876)'],
+};
+const coverOf = p => (COVERS[p?.cover] ? p.cover : Object.keys(COVERS)[(hash(p?.id || '?') >>> 9) % Object.keys(COVERS).length]);
+const coverCSS = p => `background:${COVERS[coverOf(p)][1]}`;
+// 프사 고르기: 캐릭터·이름 첫 글자 + 색, 또는 사진 올리기 / Google 사진 / 자동
+// done(v): v = 'mg:..' 토큰 | null(자동) | 'upload' | 'google' | undefined(돌아가기)
+function openAvatarPicker({ who, google = false, done }) {
+  const cur = charOf(who);
+  let c = cur.c, col = cur.col;
+  const body = openModal(`<h2>${ic('sparkle', 22, '#7b74d6')} 프로필 사진</h2>
+    <div class="ap-prev" id="apPrev"></div>
+    <p class="ap-label">캐릭터</p>
+    <div class="ap-chars" role="radiogroup" aria-label="캐릭터">${[...CHAR_KEYS, 'letter'].map(k => `<button type="button" class="ap-char" data-c="${k}" role="radio" title="${k === 'letter' ? '이름 첫 글자' : CHARS[k][0]}" aria-label="${k === 'letter' ? '이름 첫 글자' : CHARS[k][0]}"></button>`).join('')}</div>
+    <p class="ap-label">배경색</p>
+    <div class="ap-cols" role="radiogroup" aria-label="배경색">${Object.entries(CHAR_COLORS).map(([k, v]) => `<button type="button" class="ap-col" data-col="${k}" role="radio" aria-label="${k}" style="background:${v}"></button>`).join('')}</div>
+    <div class="ap-other">
+      <button type="button" class="btn ghost sm" data-ap="upload">${ic('camera', 15)} 사진 올리기</button>
+      ${google ? `<button type="button" class="btn ghost sm" data-ap="google">${ic('image', 15)} Google 사진</button>` : ''}
+      ${cur.picked || who.avatar_url ? `<button type="button" class="btn ghost sm" data-ap="auto">${ic('undo', 15)} 기본(자동)으로</button>` : ''}
+    </div>
+    <div class="modal-foot"><div class="sub"><button type="button" class="btn ghost sm" id="apBack">‹ 돌아가기</button></div><button type="button" class="btn" id="apOk">${ic('check', 16)} 이걸로 정하기</button></div>`);
+  const draw = () => {
+    $('#apPrev', body).innerHTML = avatar({ ...who, avatar_url: `mg:${c}:${col}` }, 'huge');
+    $$('.ap-char', body).forEach(b => {
+      const k = b.dataset.c, on = k === c;
+      b.innerHTML = avatar({ id: who.id, display_name: who.display_name, avatar_url: `mg:${k}:${col}` });
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', on);
+    });
+    $$('.ap-col', body).forEach(b => { const on = b.dataset.col === col; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  };
+  draw();
+  $$('.ap-char', body).forEach(b => b.addEventListener('click', () => { c = b.dataset.c; draw(); }));
+  $$('.ap-col', body).forEach(b => b.addEventListener('click', () => { col = b.dataset.col; draw(); }));
+  $$('[data-ap]', body).forEach(b => b.addEventListener('click', () => done(b.dataset.ap === 'auto' ? null : b.dataset.ap)));
+  $('#apBack', body).addEventListener('click', () => done(undefined));
+  $('#apOk', body).addEventListener('click', () => done(`mg:${c}:${col}`));
 }
 
 /* ================= 접속 상태 ================= */
@@ -2786,8 +2875,16 @@ function openProfileCard(id) {
   const shared = commonH.length + commonT.length + (sameSong ? 1 : 0);
   const empty = !p.fav_song && !h.length && !Object.keys(t).length;
   const yt = q => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
+  const days = p.created_at ? Math.max(1, Math.floor((Date.now() - new Date(p.created_at)) / 86400000) + 1) : null;
   const body = openModal(`<div class="pcard">
-    <div class="pcard-head">${avatar(p, 'big')}<div><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}</h2>${opTag(id)}${moodChip(id)}${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}</div></div>
+    <div class="pcard-cover" style="${coverCSS(p)}"></div>
+    <div class="pcard-top">${avatar(p, 'huge')}<div class="pcard-name"><h2>${esc(p.display_name)}${me ? ' <small>(나)</small>' : starMark(id)}</h2>${opTag(id)}${moodChip(id)}</div></div>
+    ${p.bio ? `<p class="pcard-bio">${esc(p.bio)}</p>` : ''}
+    <div class="pcard-stats">
+      <button type="button" data-pfl="followers"><b>${followersOf(id).length}</b><small>팔로워</small></button>
+      <button type="button" data-pfl="following"><b>${followingOf(id).length}</b><small>팔로잉</small></button>
+      ${days ? `<div><b>${days.toLocaleString('ko-KR')}일</b><small>정원에 온 지</small></div>` : ''}
+    </div>
     ${!me && shared ? `<p class="pcard-match">${ic('heart', 14, '#f0739a')} 나와 취향이 <b>${shared}개</b> 겹쳐요</p>` : ''}
     ${p.fav_song ? `<div class="pcard-song${sameSong ? ' same' : ''}"><span class="ic-box">${ic('music', 20, '#fff')}</span><div><small>좋아하는 노래</small><b>${esc(p.fav_song)}</b></div>
       <a class="btn ghost sm" href="${esc(yt(p.fav_song))}" target="_blank" rel="noopener noreferrer">${ic('play', 14)} 들어 보기</a></div>` : ''}
@@ -2795,11 +2892,15 @@ function openProfileCard(id) {
     ${Object.keys(t).length ? `<h3>${ic('sparkle', 16, '#7b74d6')} 취향</h3><dl class="taste-grid">${TASTES.filter(([k]) => t[k]).map(([k, n, icn]) => `<div class="${!me && sameTxt(t[k], myT[k]) ? 'same' : ''}"><dt>${ic(icn, 14)} ${n}</dt><dd>${esc(t[k])}</dd></div>`).join('')}</dl>` : ''}
     ${empty ? `<p class="empty">${me ? '아직 취향 카드를 채우지 않았어요' : `${esc(p.display_name)}님은 아직 취향 카드를 채우지 않았어요`}</p>` : ''}
     <div class="pcard-id"><span>${ic('idcard', 14)} ID</span><code>${esc(id)}</code><button type="button" class="link-btn" id="pcCopy">복사</button></div>
-    <div class="modal-foot"><div class="sub"></div>${me ? `<button type="button" class="btn" id="pcEdit">${ic('pen', 15)} 취향 카드 고치기</button>`
+    <div class="modal-foot"><div class="sub"></div>${me ? `<button type="button" class="btn ghost" id="pcTaste">${ic('music', 15)} 취향 카드</button><button type="button" class="btn" id="pcEdit">${ic('pen', 15)} 프로필 편집</button>`
       : `<button type="button" class="btn ghost" id="pcMore" aria-label="더 보기">${ic('more', 16)}</button><button type="button" class="btn ghost" id="pcLetter">${ic('mail', 15)} 편지</button><button type="button" class="btn" id="pcChat">${ic('chat', 15)} 대화하기</button>`}</div>
   </div>`);
   $('#pcCopy', body).addEventListener('click', () => copyText(id, 'ID를 복사했어요'));
-  if (me) return $('#pcEdit', body).addEventListener('click', openTasteEditor);
+  $$('[data-pfl]', body).forEach(b => b.addEventListener('click', () => openFollowList(id, b.dataset.pfl)));
+  if (me) {
+    $('#pcTaste', body).addEventListener('click', openTasteEditor);
+    return $('#pcEdit', body).addEventListener('click', () => openMe());
+  }
   $('#pcChat', body).addEventListener('click', () => { closeModal(); setTab('chat'); openChat(id); });
   $('#pcLetter', body).addEventListener('click', () => { closeModal(); S.write = { ...S.write, to: id, kind: 'letter', style: PAPERS[S.write.style] ? S.write.style : 'snow' }; setTab('write'); });
   $('#pcMore', body).addEventListener('click', e => friendMenu(id, e.currentTarget));
@@ -2990,27 +3091,33 @@ function pickPhoto() {
 const googlePhoto = () => { const m = S.me.user_metadata || {}; const u = m.avatar_url || m.picture; return typeof u === 'string' && u.startsWith('https://') ? u : null; };
 const myUpload = u => typeof u === 'string' && (u.includes('/mg-avatars/') || u.startsWith('data:image/'));
 
-function openMe() {
+function openMe(draft = null) {
   const p = S.profile;
+  const d = draft && typeof draft.name === 'string' ? draft : { name: p.display_name, bio: p.bio || '', cover: p.cover || null };
   const viewers = id => S.multi.members.filter(m => m.profile_id === id).length;
+  const prev = () => ({ ...p, display_name: d.name || p.display_name, bio: d.bio, cover: d.cover });
   const body = openModal(`
-    <div class="me-head">
-      <div class="me-photo">${avatar(p, 'big')}<button type="button" class="me-cam" id="mPhoto" aria-label="프로필 사진 바꾸기" title="프로필 사진 바꾸기">${ic('camera', 16)}</button></div>
-      <div><h2 style="margin:0">${esc(p.display_name)}</h2><small style="color:var(--ink-faint)">${esc(S.me.email || '')}</small>
-        <div class="me-photo-acts">
-          <button type="button" class="link-btn underline" id="mPhoto2">사진 바꾸기</button>
-          ${googlePhoto() && p.avatar_url !== googlePhoto() ? '<button type="button" class="link-btn" id="mGoogle">Google 사진으로</button>' : ''}
-          ${p.avatar_url ? '<button type="button" class="link-btn" id="mNoPhoto">사진 없애기</button>' : ''}
-        </div></div>
+    <div class="me-card">
+      <div class="pcard-cover" id="mCoverPrev" style="${coverCSS(prev())}"></div>
+      <div class="pcard-top"><div class="me-photo">${avatar(p, 'huge')}<button type="button" class="me-cam" id="mPhoto" aria-label="프로필 사진 바꾸기" title="프로필 사진 바꾸기">${ic('camera', 16)}</button></div>
+        <div class="pcard-name"><h2 id="mPrevName">${esc(d.name || p.display_name)}</h2>${moodChip(p.id)}</div></div>
+      <p class="pcard-bio" id="mPrevBio" ${d.bio ? '' : 'hidden'}>${esc(d.bio)}</p>
+      <div class="me-photo-acts"><button type="button" class="link-btn underline" id="mPhoto2">프로필 사진 바꾸기</button><button type="button" class="link-btn" id="mCard">내 프로필 카드 보기</button></div>
     </div>
     <form class="form-grid" id="meForm">
-      <div class="field"><label for="mName">이름</label><input class="input" id="mName" maxlength="30" value="${esc(p.display_name)}" required></div>
-      <div class="field"><label for="mBio">한 줄 소개</label><input class="input" id="mBio" maxlength="80" value="${esc(p.bio || '')}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
+      <div class="field"><label for="mName">이름</label><input class="input" id="mName" maxlength="30" value="${esc(d.name)}" required></div>
+      <div class="field"><label for="mBio">한 줄 소개 <small class="cnt" id="mBioCnt">${d.bio.length} / 80</small></label><input class="input" id="mBio" maxlength="80" value="${esc(d.bio)}" placeholder="예) 귤 까먹으며 겨울잠 준비 중"></div>
+      <div class="field"><span class="label">${ic('palette', 16)} 프로필 배경</span>
+        <div class="cover-pick" role="radiogroup" aria-label="프로필 배경">
+          <button type="button" class="cv auto ${d.cover ? '' : 'on'}" data-cover="" role="radio" aria-checked="${!d.cover}" title="자동"><span style="${coverCSS({ id: p.id })}"></span><small>자동</small></button>
+          ${Object.entries(COVERS).map(([k, [n]]) => `<button type="button" class="cv ${d.cover === k ? 'on' : ''}" data-cover="${k}" role="radio" aria-checked="${d.cover === k}" title="${n}"><span style="${coverCSS({ cover: k })}"></span><small>${n}</small></button>`).join('')}
+        </div></div>
       <div class="field"><span class="label">${ic('sparkle', 16)} 상태 메시지</span><button type="button" class="btn ghost sm mood-edit" id="mMood">${moodOf(p) ? moodChip(p.id) : '기분과 한마디 남기기'}</button></div>
       <div class="field"><span class="label">${ic('music', 16)} 취향 카드</span>
         <button type="button" class="btn ghost sm taste-edit" id="mTaste">${tasteSummary(p) || '좋아하는 노래 · 취미 · 취향 적기'}</button></div>
       <div class="field"><span class="label">${ic('idcard', 16)} 내 ID <small style="font-weight:400;color:var(--ink-faint)">친구가 이 ID로 나를 찾을 수 있어요</small></span>
-        <div class="uuid-row"><code id="mUuid">${esc(S.me.id)}</code><button type="button" class="btn ghost sm" id="mCopyId">${ic('copy', 15)} 복사</button></div></div>
+        <div class="uuid-row"><code id="mUuid">${esc(S.me.id)}</code><button type="button" class="btn ghost sm" id="mCopyId">${ic('copy', 15)} 복사</button></div>
+        ${S.me.email ? `<small class="me-mail">${ic('lock', 12)} 로그인한 Google 계정: ${esc(S.me.email)} (나만 보여요)</small>` : ''}</div>
       <div class="field"><span class="label">${ic('layers', 16)} 멀티프로필 <small style="font-weight:400;color:var(--ink-faint)">${S.multi.profiles.length} / 3</small></span>
         <p class="hint">고른 친구에게만 다른 이름·사진·소개를 보여줘요. 그 친구에게는 기본 프로필이 보이지 않고, 멀티프로필이라는 표시도 나타나지 않아요.</p>
         <div class="multi-list">${S.multi.profiles.map(mp => `<button type="button" class="multi-item" data-mp="${esc(mp.id)}">${avatar({ id: mp.id, display_name: mp.display_name, avatar_url: mp.avatar_url })}<span><b>${esc(mp.display_name)}</b><small>친구 ${viewers(mp.id)}명에게 보여요</small></span>${ic('pen', 15)}</button>`).join('')}
@@ -3019,34 +3126,53 @@ function openMe() {
       <p class="err" id="mErr"></p>
       <div class="modal-foot">
         <div class="sub"><button type="button" class="btn ghost sm" id="mSet">${ic('settings', 15)} 설정</button><button type="button" class="btn ghost sm" id="mOut">로그아웃</button><button type="button" class="btn ghost sm" id="mLeave" style="color:#d6456e">회원 탈퇴</button></div>
-        <button class="btn">저장</button>
+        <button class="btn">${ic('check', 16)} 저장</button>
       </div>
     </form>`);
+  const keep = () => { d.name = $('#mName', body).value; d.bio = $('#mBio', body).value; };
   const setPhoto = async url => {
     const old = S.profile.avatar_url;
     S.profile = await api.updateProfile({ avatar_url: url });
     S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile });
     if (myUpload(old) && old !== url && !S.multi.profiles.some(m => m.avatar_url === old)) api.removeAvatar(old).catch(() => {});
-    renderMe(); render(); openMe();
+    renderMe(); render(); openMe(d);
   };
-  const change = async () => {
-    const f = await pickPhoto(); if (!f) return;
-    $('#mErr', body).textContent = '사진을 올리는 중…';
+  const upload = async () => {
+    const f = await pickPhoto(); if (!f) return openMe(d);
+    openMe(d); $('#mErr').textContent = '사진을 올리는 중…';
     try { await setPhoto(await api.uploadAvatar(await squareImage(f), 'me')); toast('프로필 사진을 바꿨어요', 'camera'); }
-    catch (ex) { $('#mErr', body).textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); }
+    catch (ex) { $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); }
+  };
+  const change = () => {
+    keep();
+    openAvatarPicker({ who: p, google: !!googlePhoto() && p.avatar_url !== googlePhoto(), done: v => {
+      if (v === undefined) return openMe(d);
+      if (v === 'upload') return upload();
+      setPhoto(v === 'google' ? googlePhoto() : v).then(() => toast('프로필 사진을 바꿨어요', 'camera'))
+        .catch(ex => { openMe(d); $('#mErr').textContent = '사진을 바꾸지 못했어요: ' + (ex.message || ex); });
+    } });
   };
   $('#mPhoto', body).addEventListener('click', change);
   $('#mPhoto2', body).addEventListener('click', change);
+  $('#mCard', body).addEventListener('click', () => openProfileCard(S.me.id));
+  $('#mName', body).addEventListener('input', e => { $('#mPrevName', body).textContent = e.target.value.trim() || p.display_name; });
+  $('#mBio', body).addEventListener('input', e => {
+    const v = e.target.value; $('#mBioCnt', body).textContent = `${v.length} / 80`;
+    const b = $('#mPrevBio', body); b.textContent = v.trim(); b.hidden = !v.trim();
+  });
+  $$('[data-cover]', body).forEach(b => b.addEventListener('click', () => {
+    d.cover = b.dataset.cover || null;
+    $$('[data-cover]', body).forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+    $('#mCoverPrev', body).setAttribute('style', coverCSS(prev()));
+  }));
   $('#mMood', body).addEventListener('click', openMood);
   $('#mTaste', body).addEventListener('click', openTasteEditor);
   $('#mCopyId', body).addEventListener('click', () => copyText(S.me.id, '내 ID를 복사했어요'));
-  $('#mGoogle', body)?.addEventListener('click', () => setPhoto(googlePhoto()).catch(ex => { $('#mErr', body).textContent = ex.message; }));
-  $('#mNoPhoto', body)?.addEventListener('click', () => setPhoto(null).catch(ex => { $('#mErr', body).textContent = ex.message; }));
   $$('[data-mp]', body).forEach(b => b.addEventListener('click', () => openMultiEditor(S.multi.profiles.find(m => m.id === b.dataset.mp) || null)));
   $('#meForm', body).addEventListener('submit', async e => {
-    e.preventDefault();
+    e.preventDefault(); keep();
     try {
-      S.profile = await api.updateProfile({ display_name: $('#mName', body).value.trim(), bio: $('#mBio', body).value.trim() || null });
+      S.profile = await api.updateProfile({ display_name: d.name.trim(), bio: d.bio.trim() || null, cover: d.cover });
       S.people.set(S.profile.id, { ...S.people.get(S.profile.id), ...S.profile }); renderMe(); render(); closeModal(); toast('저장했어요', 'check');
     } catch (ex) { $('#mErr', body).textContent = ex.message; }
   });
@@ -3054,7 +3180,6 @@ function openMe() {
   $('#mOut', body).addEventListener('click', signOutNow);
   $('#mLeave', body).addEventListener('click', () => leaveNow($('#mErr', body)));
 }
-
 function openMultiEditor(mp) {
   const draft = { id: mp?.id || null, display_name: mp?.display_name || '', avatar_url: mp?.avatar_url || null, bio: mp?.bio || '' };
   const chosen = new Set(S.multi.members.filter(m => m.profile_id === draft.id).map(m => m.viewer_id));
@@ -3067,7 +3192,7 @@ function openMultiEditor(mp) {
         <div style="flex:1;display:grid;gap:8px">
           <input class="input" id="xName" maxlength="30" placeholder="이 친구들에게 보일 이름" value="${esc(draft.display_name)}">
           <input class="input" id="xBio" maxlength="80" placeholder="한 줄 소개 (선택)" value="${esc(draft.bio)}">
-          ${draft.avatar_url ? '<button type="button" class="link-btn" id="xNoPhoto" style="justify-self:start">사진 없애기</button>' : ''}
+          <button type="button" class="link-btn underline" id="xChar" style="justify-self:start">프로필 사진 바꾸기</button>
         </div>
       </div>
       <div class="field" style="margin-top:14px"><span class="label">이 프로필을 볼 친구 <small id="xCount" style="font-weight:400;color:var(--ink-faint)"></small></span>
@@ -3085,13 +3210,22 @@ function openMultiEditor(mp) {
     count();
     $$('.mf input', body).forEach(c => c.addEventListener('change', () => { c.checked ? chosen.add(c.value) : chosen.delete(c.value); count(); }));
     $('#xq', body).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.mf', body).forEach(l => { l.hidden = q && !l.dataset.name.includes(q); }); });
-    $('#xPhoto', body).addEventListener('click', async () => {
-      keep(); const f = await pickPhoto(); if (!f) return;
-      $('#xErr', body).textContent = '사진을 올리는 중…';
-      try { draft.avatar_url = await api.uploadAvatar(await squareImage(f), 'multi'); draw(); }
-      catch (ex) { $('#xErr', body).textContent = '사진을 올리지 못했어요: ' + (ex.message || ex); }
-    });
-    $('#xNoPhoto', body)?.addEventListener('click', () => { keep(); draft.avatar_url = null; draw(); });
+    const choose = () => {
+      keep();
+      openAvatarPicker({ who: { id: draft.id || 'new', display_name: draft.display_name || '?', avatar_url: draft.avatar_url }, done: async v => {
+        if (v === 'upload') {
+          const f = await pickPhoto(); draw(); if (!f) return;
+          $('#xErr').textContent = '사진을 올리는 중…';
+          try { draft.avatar_url = await api.uploadAvatar(await squareImage(f), 'multi'); draw(); }
+          catch (ex) { $('#xErr').textContent = '사진을 올리지 못했어요: ' + (ex.message || ex); }
+          return;
+        }
+        if (v !== undefined) draft.avatar_url = v;
+        draw();
+      } });
+    };
+    $('#xPhoto', body).addEventListener('click', choose);
+    $('#xChar', body).addEventListener('click', choose);
     $('#xBack', body).addEventListener('click', openMe);
     $('#xDel', body)?.addEventListener('click', async () => {
       if (!(await ask({ title: '이 멀티프로필을 삭제할까요?', text: '지정한 친구들에게는 다시 기본 프로필이 보여요.', icon: 'layers', ok: '삭제', danger: true }))) return;
