@@ -72,7 +72,7 @@ const S = {
   garden: {}, editing: null, album: new Map(), albumMode: 'pinned', albumFriend: null,
   settings: loadSettings(), wx: 'clear', multi: { profiles: [], members: [] },
   chat: { partner: null, group: null, msgs: [], members: [], room: null, typers: new Map(), sentTyping: 0, reply: null, tags: new Map() },
-  couples: [], blocked: new Set(), groups: [],
+  couples: [], blocked: new Set(), groups: [], timers: new Map(),
   social: { follows: [], close: new Set() }, friendMode: 'all', gb: [], inviteCode: null, invited: 0,
   live: null, started: false,
 };
@@ -1478,6 +1478,53 @@ const botAvatar = () => `<span class="avatar bot-av" aria-hidden="true">${ic('bo
 const fromMe = m => m.sender_id === S.me.id && m.kind !== 'bot';
 const sKey = m => m.kind === 'bot' ? 'bot' : m.sender_id;
 const previewOf = m => m.body || (m.image_path || m.image_local ? '사진' : m.file_name ? '파일: ' + m.file_name : '');
+// 사라지는 메시지 (1:1)
+const TIMER_OPTS = [[0, '끄기'], [300, '5분'], [3600, '1시간'], [86400, '24시간'], [604800, '7일']];
+const ttlLabel = t => (TIMER_OPTS.find(o => o[0] === t) || [0, '끄기'])[1];
+const timerOf = id => S.timers.get(id)?.ttl || 0;
+const expired = m => !!m.expires_at && new Date(m.expires_at) <= Date.now();
+function leftLabel(at) {
+  const s = (new Date(at) - Date.now()) / 1000;
+  if (s >= 86400) return Math.floor(s / 86400) + '일';
+  if (s >= 3600) return Math.floor(s / 3600) + '시간';
+  if (s >= 60) return Math.ceil(s / 60) + '분';
+  return '곧';
+}
+function vanishBarHTML(id) {
+  const t = S.timers.get(id);
+  if (!t?.ttl) return '';
+  const by = t.set_by === S.me.id ? '내가' : t.set_by ? `${esc(person(t.set_by).display_name)}님이` : '';
+  return `${ic('clock', 15)}<span>새 메시지는 <b>${ttlLabel(t.ttl)}</b> 뒤 사라져요${by ? ` · ${by} 설정` : ''}</span><button type="button" class="link-btn underline" data-timer>바꾸기</button>`;
+}
+function refreshTimerUI() {
+  const id = S.chat.partner; if (!id) return;
+  const on = timerOf(id) > 0, bar = $('#vanishBar'), btn = $('#timerBtn');
+  if (bar) { bar.innerHTML = vanishBarHTML(id); bar.hidden = !on; $('[data-timer]', bar)?.addEventListener('click', () => openTimer(id)); }
+  if (btn) { btn.classList.toggle('timer-on', on); btn.innerHTML = ic('clock', 16, on ? '#7b74d6' : '#8a8fb5'); btn.title = on ? `사라지는 메시지: ${ttlLabel(timerOf(id))}` : '사라지는 메시지'; }
+}
+async function openTimer(id) {
+  if (!isActive()) return toast(notActiveMsg('바꿀'), 'moon');
+  if (isBlocked(id)) return toast('차단한 친구와는 바꿀 수 없어요', 'ban');
+  const cur = timerOf(id);
+  const v = await pick({ title: '사라지는 메시지', icon: 'clock', value: String(cur),
+    options: TIMER_OPTS.map(([t, label]) => ({ v: String(t), label, sub: t ? `이제부터 보내는 메시지가 ${label} 뒤 두 사람 모두에게서 사라져요` : '새 메시지가 사라지지 않아요 (이미 보낸 메시지는 그대로)',
+      html: menuIc('clock', t ? '#7b74d6' : '#8a8fb5') })) });
+  if (v === null || Number(v) === cur) return;
+  try { await api.setDmTimer(id, Number(v)); }
+  catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+}
+function onDmTimer(t) {
+  const old = timerOf(t.partner);
+  S.timers.set(t.partner, { ttl: t.ttl, set_by: t.set_by });
+  if (old === t.ttl) return;
+  const who = t.set_by === S.me.id ? '내가' : `${person(t.set_by || t.partner).display_name}님이`;
+  const line = t.ttl ? `${who} 사라지는 메시지를 켰어요 · 새 메시지는 ${ttlLabel(t.ttl)} 뒤 사라져요` : `${who} 사라지는 메시지를 껐어요`;
+  if (S.chat.partner === t.partner) {
+    S.chat.msgs.push({ id: 'sys-' + Math.random(), kind: 'system', body: line, created_at: new Date().toISOString() });
+    drawMsgs(); refreshTimerUI();
+  } else if (t.set_by !== S.me.id) toast(esc(line), 'clock', () => openChat(t.partner));
+  if (S.tab === 'chat') renderChatListOnly();
+}
 const chatUnread = () => shownConvs().reduce((a, c) => a + (c.unread || 0), 0) + S.groups.reduce((a, g) => a + (g.unread || 0), 0);
 
 function renderChat() {
@@ -1494,8 +1541,9 @@ function renderChat() {
             ${g ? `${groupAvatar(g)}<div><b>${esc(groupName(g))}</b><small>${ic('users', 12)} ${g.members.length}명${isOwner(g) ? ` · ${ic('crown', 12, '#e0a526')} 방장` : ''}</small></div>
             <div class="actions"><button class="mini" id="gInvite" title="친구 초대" aria-label="친구 초대">${ic('userPlus', 16, '#7b74d6')}</button><button class="mini" id="gMenu" title="단톡방 메뉴" aria-label="단톡방 메뉴" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`
             : `${avatar(p)}<div><b>${esc(p.display_name)}</b>${moodChip(p.id)}<small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
-            <div class="actions"><button class="mini pink" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini" id="blockBtn" title="${blocked ? '차단 해제' : '차단하기'}" aria-label="${blocked ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button></div>`}
+            <div class="actions"><button class="mini pink wide-only" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter wide-only" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini wide-only" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini${timerOf(p.id) ? ' timer-on' : ''}" id="timerBtn" title="사라지는 메시지" aria-label="사라지는 메시지">${ic('clock', 16, timerOf(p.id) ? '#7b74d6' : '#8a8fb5')}</button><button class="mini wide-only" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini wide-only" id="blockBtn" title="${blocked ? '차단 해제' : '차단하기'}" aria-label="${blocked ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button><button class="mini dm-more" id="dmMore" title="더보기" aria-label="더보기" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`}
           </div>
+          ${p ? `<div class="vanish-bar" id="vanishBar" ${timerOf(p.id) ? '' : 'hidden'}>${vanishBarHTML(p.id)}</div>` : ''}
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
           <button class="jump" id="jump" hidden>↓ 새 메시지</button>
@@ -1530,9 +1578,26 @@ function renderChat() {
     }));
     $('#snowball', el).addEventListener('click', e => poke(p.id, e.currentTarget));
     $('#reportBtn', el).addEventListener('click', () => openReport(p.id));
+    $('#timerBtn', el).addEventListener('click', () => openTimer(p.id));
+    // 좁은 화면: 꽃·하트·편지·신고·차단을 더보기 메뉴로
+    $('#dmMore', el).addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      const v = await pick({ title: p.display_name, icon: 'more', options: [
+        ...(blocked ? [] : [
+          { v: 'flower', label: '꽃 보내기', html: menuIc('flower', GIFTS.flower.color) },
+          { v: 'heart', label: '하트 보내기', html: menuIc('heart', GIFTS.heart.color) },
+          { v: 'letter', label: '편지 쓰기', html: menuIc('mail', GIFTS.letter.color) }]),
+        { v: 'report', label: '대화 신고', html: menuIc('flag', '#d6456e') },
+        ...(isOp(p.id) && !blocked ? [] : [{ v: 'block', label: blocked ? '차단 해제' : '차단하기', sub: '상대에게 알리지 않아요', html: menuIc('ban', null, 'danger') }])] });
+      if (v === 'letter') { S.write = { ...S.write, to: p.id, kind: 'letter' }; setTab('write'); }
+      else if (v === 'flower' || v === 'heart') quickGift(p.id, v, btn);
+      else if (v === 'report') openReport(p.id);
+      else if (v === 'block') (blocked ? unblockUser(p.id) : blockUser(p.id));
+    });
+    $('#vanishBar [data-timer]', el)?.addEventListener('click', () => openTimer(p.id));
     $('#blockBtn', el).addEventListener('click', () => (blocked ? unblockUser(p.id) : blockUser(p.id)));
     $('#unblockBar', el)?.addEventListener('click', () => unblockUser(p.id));
-    if (blocked) $$('[data-gift], #snowball', el).forEach(b => { b.disabled = true; });
+    if (blocked) $$('[data-gift], #snowball, #timerBtn', el).forEach(b => { b.disabled = true; });
   }
   // + 버튼: 사진 / 파일 / 링크
   const menu = $('#attachMenu', el), plus = $('#attach', el);
@@ -1749,7 +1814,7 @@ const postMsg = (d, body, extra) => d.group ? api.sendGroupMessage(d.group, body
 async function deliver(dest, draft, prep, what) {
   if (!isActive()) return toast(notActiveMsg('보낼'), 'moon');
   const tmp = { body: '', ...draft, id: 'tmp-' + Math.random(), sender_id: S.me.id, created_at: new Date().toISOString(), read_at: null, pending: true,
-    ...(dest.group ? { group_id: dest.group, kind: 'msg' } : { recipient_id: dest.to }) };
+    ...(dest.group ? { group_id: dest.group, kind: 'msg' } : { recipient_id: dest.to, ...(timerOf(dest.to) ? { expires_at: new Date(Date.now() + timerOf(dest.to) * 1000).toISOString() } : {}) }) };
   if (roomKey() === destKey(dest)) { S.chat.msgs.push(tmp); drawMsgs(true); }
   try {
     const extra = { ...(prep ? await prep(tmp) : {}), ...(tmp.reply_to ? { reply_to: tmp.reply_to } : {}), ...(tmp.mentions?.length ? { mentions: tmp.mentions } : {}) };
@@ -1804,7 +1869,7 @@ function unreadOf(m) {
 }
 function tickInner(m, last) {
   const n = unreadOf(m);
-  return `${n ? `<span class="one">${n}</span>` : ''}${m.failed ? '<span style="color:#d6456e">실패</span>' : m.pending ? '<span>…</span>' : last ? `<span>${clock(m.created_at)}</span>` : ''}`;
+  return `${m.expires_at && !m.failed ? `<span class="vanish" title="사라지는 메시지 · ${esc(fmtWhen(m.expires_at))}에 사라져요">${ic('clock', 10)} ${leftLabel(m.expires_at)}</span>` : ''}${n ? `<span class="one">${n}</span>` : ''}${m.failed ? '<span style="color:#d6456e">실패</span>' : m.pending ? '<span>…</span>' : last ? `<span>${clock(m.created_at)}</span>` : ''}`;
 }
 function refreshTicks() {
   const byId = new Map(S.chat.msgs.map(m => [String(m.id), m]));
@@ -1817,6 +1882,7 @@ function drawMsgs(forceBottom = false, anchor = null) {
     box.dataset.bound = '1';
     box.addEventListener('scroll', () => { if (box.scrollTop < 150) loadOlder(); }, { passive: true });
   }
+  if (S.chat.msgs.some(expired)) S.chat.msgs = S.chat.msgs.filter(m => !expired(m));
   const stick = !anchor && (forceBottom || nearBottom(box));
   const keep = box.scrollTop;
   const group = !!S.chat.group;
@@ -3108,6 +3174,7 @@ async function goLive() {
       if (x && x.read_at !== m.read_at) { x.read_at = m.read_at; refreshTicks(); }
     },
     messageDelete(old) { if (old?.id) removeMsg(old.id); },
+    dmTimer: onDmTimer,
     // 단톡방: 알림 메시지(만들기·초대·이름·나가기)가 오면 방 목록과 참여자를 새로 불러온다
     groupMessage(m) {
       const mine = fromMe(m), bot = m.kind === 'bot', here = S.chat.group === m.group_id;
@@ -3235,6 +3302,12 @@ async function start() {
       }
     }).catch(() => {});
     api.adminIds().then(ids => { S.admins = new Set(ids); refreshFriends(); }).catch(() => {});
+    api.dmTimers().then(t => { S.timers = new Map(t.map(x => [x.partner, x])); refreshTimerUI(); if (S.tab === 'chat') renderChatListOnly(); }).catch(() => {});
+    api.cleanTrash().catch(() => {});
+    setInterval(() => {
+      if (!S.chat.partner || !S.chat.msgs.some(m => m.expires_at)) return;
+      if (S.chat.msgs.some(expired)) drawMsgs(); else refreshTicks();
+    }, 15000);
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
     reloadSocial();
     api.guestbook(S.me.id).then(g => { S.gb = g; if (S.tab === 'garden' && !S.editing) renderGarden(); }).catch(() => {});

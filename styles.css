@@ -421,6 +421,22 @@ button.book-card:hover { transform: translateY(-3px); }
 .tick { display: flex; flex-direction: column; font-size: 11px; color: var(--ink-faint); white-space: nowrap; line-height: 1.25; }
 .row.mine .tick { align-items: flex-end; }
 .tick .one { color: #f4a742; font-weight: 700; }
+.tick .vanish { display: inline-flex; align-items: center; gap: 2px; color: #7b74d6; }
+.vanish-bar { display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 14px; font-size: 12.5px; color: #5b54b8; background: #efeafd; border-bottom: 1px solid var(--line, #e8e6f5); }
+.vanish-bar[hidden] { display: none; }
+.vanish-bar span { flex: 1; min-width: 0; }
+.vanish-bar .link-btn { font-size: 12.5px; color: #5b54b8; }
+.room-head .mini.timer-on { background: #e6defd; }
+.room-head .dm-more { display: none; }
+@media (max-width: 720px) {
+  .room-head .actions .wide-only { display: none; }
+  .room-head .actions .dm-more { display: inline-block; }
+  .room-head > div:not(.actions) { min-width: 0; }
+  .vanish-bar { padding: 6px 12px; font-size: 12px; }
+}
+html.dark .vanish-bar { background: #2c2950; color: #c3b6ff; border-color: #3a3766; }
+html.dark .vanish-bar .link-btn, html.dark .tick .vanish { color: #c3b6ff; }
+html.dark .room-head .mini.timer-on { background: #383368; }
 .bubble .del { position: absolute; top: -8px; left: -8px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); font-size: 12px; line-height: 20px; padding: 0; opacity: 0; transition: opacity .15s; }
 .row.mine .bubble:hover .del, .row.mine .bubble:focus-within .del { opacity: 1; }
 .typing .bubble { display: inline-flex; gap: 4px; padding: 12px 14px; }

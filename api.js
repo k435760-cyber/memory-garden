@@ -157,6 +157,17 @@ export async function createSupabaseApi() {
     // 파일은 원래 이름으로 내려받게 한다
     async chatFileUrl(path, name) { return ok(await sb.storage.from('mg-chat').createSignedUrl(path, 3600, { download: name })).signedUrl; },
     async removeChatFile(path) { if (path?.startsWith(me.id + '/')) await sb.storage.from('mg-chat').remove([path]); },
+    // 사라지는 메시지: 대화방 타이머 (초, 0=끔) · 시간이 지나 지워진 메시지의 첨부 파일 정리
+    async dmTimers() { return ok(await sb.from('mg_dm_timers').select('a,b,ttl,set_by')).map(r => ({ partner: r.a === me.id ? r.b : r.a, ttl: r.ttl, set_by: r.set_by })); },
+    async setDmTimer(partner, ttl) { ok(await sb.rpc('mg_dm_timer_set', { p_partner: partner, p_ttl: ttl })); },
+    async cleanTrash() {
+      const rows = ok(await sb.from('mg_file_trash').select('path').limit(500));
+      if (!rows.length) return 0;
+      const mine = rows.map(r => r.path).filter(p => p.startsWith(me.id + '/'));
+      if (mine.length) ok(await sb.storage.from('mg-chat').remove(mine));
+      ok(await sb.from('mg_file_trash').delete().in('path', rows.map(r => r.path)));
+      return rows.length;
+    },
     // 단톡방
     async groups() { return ok(await sb.rpc('mg_groups_list')); },
     async groupMembers(g) { return ok(await sb.from('mg_group_members').select('user_id,joined_at,last_read_at').eq('group_id', g)); },
@@ -230,6 +241,8 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.message?.(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mg_messages', filter: `sender_id=eq.${me.id}` }, p => h.messageUpdate?.(p.new))
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_messages' }, p => h.messageDelete?.(p.old))
+        // 사라지는 메시지 타이머 (RLS 로 대화하는 두 사람에게만 온다)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_dm_timers' }, p => p.new?.a && h.dmTimer?.({ partner: p.new.a === me.id ? p.new.b : p.new.a, ttl: p.new.ttl, set_by: p.new.set_by }))
         // 단톡방 메시지는 RLS 로 내가 들어간 방(들어온 뒤의 것)만 온다
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_group_messages' }, p => h.groupMessage?.(p.new))
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mg_group_messages' }, p => h.messageDelete?.(p.old))
@@ -340,6 +353,14 @@ export function createDemoApi() {
   ];
   for (let i = 0; i < 90; i++) msgs.push({ id: 'old' + i, sender_id: i % 3 ? 'u1' : 'me', recipient_id: i % 3 ? 'me' : 'u1', body: `지난 이야기 ${i + 1}`, created_at: t(20000 - i * 60), read_at: t(19000) });
   let h = {};
+  const timers = new Map(); // 데모: 사라지는 메시지 타이머 (상대 → 초)
+  const vanish = m => {
+    const t = timers.get(m.sender_id === 'me' ? m.recipient_id : m.sender_id) || 0;
+    if (!t) return m;
+    m.expires_at = new Date(Date.now() + t * 1000).toISOString();
+    setTimeout(() => { if (msgs.includes(m)) { msgs = msgs.filter(x => x !== m); h.messageDelete?.({ id: m.id }); } }, t * 1000);
+    return m;
+  };
   // 데모: 서윤·하린은 커플, 도현이 나에게 커플 공개를 신청해 둔 상태
   let couples = [
     { id: 'c1', a: 'u1', b: 'u3', status: 'accepted', created_at: t(9000), accepted_at: t(8900) },
@@ -498,15 +519,21 @@ export function createDemoApi() {
     async chatImageUrls(paths) { return Object.fromEntries(paths.map(p => [p, p])); },
     async chatFileUrl(path) { return path.startsWith('blob:') ? path : 'data:application/octet-stream;base64,' + btoa('Memory Garden demo file'); },
     async removeChatFile() {},
+    async dmTimers() { return [...timers].map(([partner, ttl]) => ({ partner, ttl, set_by: 'me' })); },
+    async setDmTimer(p, ttl) {
+      if (isBlocked(p)) throw new Error('지금은 이 친구와 대화할 수 없어요');
+      timers.set(p, ttl); setTimeout(() => h.dmTimer?.({ partner: p, ttl, set_by: 'me' }), 30);
+    },
+    async cleanTrash() { return 0; },
     async sendMessage(to, body, extra) {
       if (isBlocked(to)) throw new Error('new row violates row-level security policy');
-      const m = { id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', created_at: new Date().toISOString(), read_at: null, ...extra };
+      const m = vanish({ id: 'm' + id++, sender_id: 'me', recipient_id: to, body: body || '', created_at: new Date().toISOString(), read_at: null, ...extra });
       msgs.push(m);
       setTimeout(() => h.message?.(m), 30);
       setTimeout(() => { m.read_at = new Date().toISOString(); h.messageUpdate?.(m); h._typing?.(to, true); }, 1200);
       setTimeout(() => {
         h._typing?.(to, false);
-        const r = { id: 'm' + id++, sender_id: to, recipient_id: 'me', body: ['좋아', 'ㅋㅋㅋ 알겠어', '나도 그렇게 생각해!', '눈 오는 날 또 보자'][id % 4], created_at: new Date().toISOString(), read_at: null };
+        const r = vanish({ id: 'm' + id++, sender_id: to, recipient_id: 'me', body: ['좋아', 'ㅋㅋㅋ 알겠어', '나도 그렇게 생각해!', '눈 오는 날 또 보자'][id % 4], created_at: new Date().toISOString(), read_at: null });
         msgs.push(r); h.message?.(r);
       }, 3000);
       return m;
