@@ -1099,6 +1099,58 @@ html.dark .hob-pick .chip.on, html.dark .hob-chips .chip { background: var(--lav
 @media (prefers-reduced-motion: reduce) { .ny-overlay.num b, .couple-heart { animation: none; } }
 .banner.policy { display: flex; align-items: flex-start; gap: 8px; background: var(--lav); }
 .banner.policy > span { flex: 1; }
+/* ---------- 관리자 ---------- */
+.banner.suspend { display: flex; align-items: flex-start; gap: 8px; background: #ffe0e6; color: #a8304f; }
+.banner.suspend > span { flex: 1; }
+.admin-card { border: 1.5px dashed #b9a6f5; }
+.admin-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 12px; }
+.admin-stats div { padding: 8px 6px; border-radius: 12px; background: #f6f4ff; text-align: center; }
+.admin-stats b { display: block; font-size: 18px; }
+.admin-stats small { font-size: 11px; color: var(--ink-faint); }
+.admin-tabs { margin-bottom: 12px; }
+.admin-all { font-size: 13px; margin-bottom: 8px; }
+.admin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 56vh; overflow: auto; }
+.admin-list > li { padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.75); border: 1px solid var(--line); min-width: 0; }
+.st-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--lav); vertical-align: 1px; }
+.st-badge.ok { background: #dff3ea; color: #2f8a63; }
+.st-badge.wait { background: #fff1cc; color: #9a6b00; }
+.st-badge.bad { background: #ffe0e6; color: #c2416b; }
+.st-badge.admin { background: #e6defd; color: #6c5fd6; }
+.ri-head { display: flex; align-items: center; gap: 8px; }
+.ri-head time { margin-left: auto; font-size: 12px; color: var(--ink-faint); }
+.ri-who, .ri-detail { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.ri-detail { padding: 6px 10px; border-radius: 10px; background: #f6f4ff; }
+.rep-item details { margin-top: 6px; font-size: 13px; }
+.rep-item summary { cursor: pointer; color: #6c5fd6; }
+.ev-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.ev-list li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 8px; background: #f8f8fd; }
+.ev-list li span { overflow-wrap: anywhere; min-width: 0; }
+.ev-list li time { font-size: 11px; color: var(--ink-faint); white-space: nowrap; }
+.ev-list li.gone span { text-decoration: line-through; opacity: .5; }
+.ev-list .mini { width: 28px; height: 28px; }
+.ri-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; }
+.ri-acts .seg { margin: 0; }
+.ri-acts .seg button { padding: 6px 10px; font-size: 12px; }
+.rep-item.closed { opacity: .7; }
+.user-item { display: flex; align-items: flex-start; gap: 10px; }
+.ui-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ui-main > .st-badge { justify-self: start; }
+.ui-main small { font-size: 12px; color: var(--ink-faint); }
+.ui-main .guard { color: #9a6b00; }
+.ui-main .rep-n { color: #c2416b; }
+.ui-main .uid { justify-self: start; font-size: 11px; color: var(--ink-faint); overflow-wrap: anywhere; text-align: left; }
+.admin-list.log li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; font-size: 13px; }
+.admin-list.log time, .admin-list.log li > small { font-size: 11px; color: var(--ink-faint); white-space: nowrap; }
+.admin-list.log span small { display: block; color: var(--ink-soft); }
+@media (max-width: 420px) { .ev-list li { grid-template-columns: auto 1fr auto; } .ev-list li time { display: none; } }
+html.dark .banner.suspend { background: #4b3050; color: #ffb3c9; }
+html.dark .admin-stats div, html.dark .ri-detail, html.dark .ev-list li { background: var(--surface); }
+html.dark .admin-list > li { background: rgba(255,255,255,.04); }
+html.dark .st-badge.ok { background: #24453d; color: #8fe0bd; }
+html.dark .st-badge.wait { background: #4b4330; color: #f3dc9a; }
+html.dark .st-badge.bad { background: #4b3050; color: #ffb3c9; }
+html.dark .st-badge.admin, html.dark .rep-item summary { color: #c3b6ff; }
+html.dark .st-badge.admin { background: #383368; }
 .banner.policy .pn-x { flex: none; border: 0; background: rgba(255,255,255,.7); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
 /* 휴대폰 메뉴가 열리면 화면 전체(푸터 포함) 위로 올라오게 */
 html.sb-open .app { z-index: 46; }

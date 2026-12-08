@@ -78,6 +78,8 @@ const S = {
 };
 const person = id => S.people.get(id) || { id, display_name: '알 수 없음', avatar_url: null };
 const isActive = () => S.profile?.status === 'active';
+// 보낼 수 없을 때 안내: 이용 정지 / 법정대리인 동의 대기
+const notActiveMsg = what => S.profile?.status === 'suspended' ? `이용이 정지된 계정이라 ${what} 수 없어요` : `법정대리인 동의가 확인되면 ${what} 수 있어요`;
 const isBlocked = id => S.blocked.has(id);
 const others = () => [...S.people.values()].filter(p => p.id !== S.me.id && !isBlocked(p.id));
 // 팔로우·친한 친구
@@ -699,6 +701,12 @@ function renderMe() {
   renderPolicyNotice();
   renderSidebar();
 }
+// 이용 정지 안내
+function renderSuspendBanner() {
+  const el = $('#suspendBanner'); if (!el) return;
+  el.hidden = S.profile?.status !== 'suspended';
+  if (!el.hidden) el.innerHTML = `${ic('ban', 16)}<span>운영 정책 위반으로 <b>이용이 정지된 계정</b>이에요. 편지·메시지를 보내거나 받을 수 없어요. 문의: ${esc(CONFIG.CONTACT_EMAIL)}</span>`;
+}
 // 개인정보 처리방침 개정 안내 (시행 7일 전부터, 닫으면 이 기기에서는 다시 안 보임)
 function renderPolicyNotice() {
   const el = $('#policyBanner'), key = 'mg-policy-seen-' + CONFIG.POLICY_VERSION;
@@ -942,6 +950,9 @@ function renderSettings() {
       </div></div>
       <div class="card set-card"><h3>${ic('flower', 18)} 정원</h3><div class="set-list">${gardenRows()}</div></div>
       <div class="card set-card" id="coupleCard">${coupleHTML()}</div>
+      ${S.admin ? `<div class="card set-card admin-card"><h3>${ic('lock', 18, '#7b74d6')} 관리자</h3>
+        <p class="note">이 메뉴는 관리자에게만 보여요. 모든 조치는 기록으로 남아요.</p>
+        <div class="set-acts"><button type="button" class="btn sm" data-admin="reports">${ic('flag', 15)} 신고 처리</button><button type="button" class="btn ghost sm" data-admin="users">${ic('users', 15)} 회원 관리</button><button type="button" class="btn ghost sm" data-admin="log">${ic('notebook', 15)} 조치 기록</button></div></div>` : ''}
       <div class="card set-card" id="blockCard">${blockedHTML()}</div>
       <div class="card set-card"><h3>${ic('user', 18)} 계정</h3>
         <div class="set-acts">
@@ -958,6 +969,7 @@ function renderSettings() {
   drawInstallRow();
   bindCouple($('#coupleCard', el));
   $$('[data-unblock]', el).forEach(b => b.addEventListener('click', () => unblockUser(b.dataset.unblock)));
+  $$('[data-admin]', el).forEach(b => b.addEventListener('click', () => openAdmin(b.dataset.admin)));
   $('#sProfile', el).addEventListener('click', openMe);
   $('#sOut', el).addEventListener('click', signOutNow);
   $('#sLeave', el).addEventListener('click', () => leaveNow($('#sErr', el)));
@@ -1352,7 +1364,7 @@ function renderWrite() {
             <small id="wAtHint">${w.at ? `${esc(fmtWhen(new Date(w.at)))}에 도착해요` : '도착할 날짜와 시각을 골라 주세요'}</small>
           </div>` : ''}
         </div>
-        <p class="err" id="wErr">${isActive() ? '' : '법정대리인 동의가 확인되면 보낼 수 있어요.'}</p>
+        <p class="err" id="wErr">${isActive() ? '' : notActiveMsg('보낼') + '.'}</p>
         <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${ic(w.when === 'later' ? 'clock' : 'send', 16)} ${GIFTS[w.kind].name} ${w.when === 'later' ? '예약하기' : '보내기'}</button>
       </form>
       <div class="card preview"><div class="label">미리보기</div><div id="wPreview"></div></div>
@@ -1419,7 +1431,7 @@ function renderWrite() {
   });
 }
 async function quickGift(to, kind, fromEl, body = null) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('보낼'), 'moon');
   const style = kind === 'flower' ? FLOWER_KEYS[Math.floor(Math.random() * FLOWER_KEYS.length)] : 'snow';
   try {
     const row = await api.sendLetter({ to, kind, style, body });
@@ -1487,7 +1499,7 @@ function renderChat() {
           <form class="composer" id="composer" ${blocked ? 'hidden' : ''}>
             <button type="button" class="quick plus" id="attach" title="사진·파일·링크 보내기" aria-label="사진·파일·링크 보내기" aria-haspopup="true" ${can ? '' : 'disabled'}>${ic('plus', 22, '#7b74d6')}</button>
             ${g ? '' : `<button type="button" class="quick" id="snowball" title="눈뭉치 던지기" aria-label="눈뭉치 던지기">${ic('snowflake', 20, '#6f9be8')}</button>`}
-            <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${can ? (g ? '메시지 (@로 태그)' : '메시지를 입력하세요') : '법정대리인 동의 확인 후 보낼 수 있어요'}" ${can ? '' : 'disabled'}></textarea>
+            <textarea id="msgInput" rows="1" maxlength="1000" placeholder="${can ? (g ? '메시지 (@로 태그)' : '메시지를 입력하세요') : (S.profile?.status === 'suspended' ? '이용이 정지되어 보낼 수 없어요' : '법정대리인 동의 확인 후 보낼 수 있어요')}" ${can ? '' : 'disabled'}></textarea>
             <button class="send" id="sendBtn" disabled>전송</button>
           </form>` : `<div class="room-empty"><div><div class="big-ic">${ic('chat', 44)}</div>대화를 골라 주세요</div></div>`}
       </section>
@@ -1724,7 +1736,7 @@ function openLinkSheet(dest) {
 /* 보내기: 화면에 먼저 띄우고(낙관적 전송), 올리기(prep)와 저장이 끝나면 진짜 메시지로 바꾼다 */
 const postMsg = (d, body, extra) => d.group ? api.sendGroupMessage(d.group, body, extra) : api.sendMessage(d.to, body, extra);
 async function deliver(dest, draft, prep, what) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('보낼'), 'moon');
   const tmp = { body: '', ...draft, id: 'tmp-' + Math.random(), sender_id: S.me.id, created_at: new Date().toISOString(), read_at: null, pending: true,
     ...(dest.group ? { group_id: dest.group, kind: 'msg' } : { recipient_id: dest.to }) };
   if (roomKey() === destKey(dest)) { S.chat.msgs.push(tmp); drawMsgs(true); }
@@ -2154,7 +2166,7 @@ function pickMembers({ title, ok, exclude = [], withName = false, min = 1, max =
   });
 }
 function makeGroup() {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 만들 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('만들'), 'moon');
   pickMembers({ title: '단톡방 만들기', ok: '만들기', withName: true, min: 2, onOk: async (ids, name) => {
     const id = await api.createGroup(name, ids);
     await reloadGroups();
@@ -2164,7 +2176,7 @@ function makeGroup() {
 }
 function inviteToGroup(gid) {
   const g = groupOf(gid); if (!g) return;
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 초대할 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('초대할'), 'moon');
   if (g.members.length >= GROUP_MAX) return toast(`단톡방에는 ${GROUP_MAX}명까지 들어올 수 있어요`, 'users');
   pickMembers({ title: '친구 초대', ok: '초대하기', exclude: g.members, max: GROUP_MAX - g.members.length, onOk: async ids => {
     await api.inviteGroup(gid, ids);
@@ -2320,7 +2332,7 @@ async function openBots(gid) {
   });
 }
 function poke(to, el) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 보낼 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('보낼'), 'moon');
   if (!S.online.has(to)) return toast(`${esc(person(to).display_name)}님은 지금 정원에 없어요. 꽃이나 편지를 남겨 보세요`, 'moon');
   if (isBlocked(to)) return toast('차단한 친구에게는 던질 수 없어요', 'ban');
   const r = el.getBoundingClientRect();
@@ -2447,7 +2459,7 @@ async function toggleClose(id) {
 }
 async function toggleFollow(id) {
   const n = person(id).display_name;
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 팔로우할 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('팔로우할'), 'moon');
   try {
     if (iFollow(id)) {
       if (!(await ask({ title: `${n}님 팔로우를 취소할까요?`, icon: 'userCheck', ok: '팔로우 취소', cancel: '그대로 두기' }))) return;
@@ -2513,6 +2525,100 @@ async function friendsMenu() {
   else if (v === 'followers' || v === 'following') openFollowList(S.me.id, v);
   else if (v === 'blocked') { setTab('settings'); requestAnimationFrame(() => $('#blockCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }
 }
+/* ================= 관리자 ================= */
+// 신고 처리 · 회원 이용 정지/해제 · 법정대리인 동의 승인 · 조치 기록. 서버 함수가 관리자인지 다시 확인한다.
+const ADMIN_STATUS = { active: ['이용 중', 'ok'], guardian_pending: ['동의 대기', 'wait'], suspended: ['정지', 'bad'] };
+const REPORT_STATUS = [['open', '접수'], ['reviewing', '확인 중'], ['closed', '처리 완료']];
+const ADMIN_ACTIONS = { suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
+let adminState = { tab: 'reports', q: '', all: false };
+const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${t}</span>`; };
+async function openAdmin(tab = adminState.tab) {
+  if (!S.admin) return;
+  adminState.tab = tab;
+  const body = openModal(`<h2>${ic('lock', 22, '#7b74d6')} 관리자</h2>
+    <div class="admin-stats" id="adStats"></div>
+    <div class="seg admin-tabs">${[['reports', '신고'], ['users', '회원'], ['log', '기록']].map(([k, n]) => `<button type="button" data-atab="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
+    <div id="adBody"><p class="empty">불러오는 중…</p></div>`, { wide: true });
+  $$('[data-atab]', body).forEach(b => b.addEventListener('click', () => openAdmin(b.dataset.atab)));
+  api.adminStats().then(st => {
+    const box = $('#adStats', body); if (!box) return;
+    box.innerHTML = [['회원', st.members], ['오늘 접속', st.seen_today], ['동의 대기', st.pending], ['정지', st.suspended], ['열린 신고', st.reports_open], ['편지', st.letters], ['메시지', st.messages], ['단톡방', st.groups]]
+      .map(([n, v]) => `<div><b>${Number(v) || 0}</b><small>${n}</small></div>`).join('');
+  }).catch(ex => { $('#adBody', body).innerHTML = `<p class="err">${esc(ex.message || ex)}</p>`; });
+  const out = $('#adBody', body);
+  try {
+    if (tab === 'reports') await drawAdminReports(out);
+    else if (tab === 'users') await drawAdminUsers(out);
+    else await drawAdminLog(out);
+  } catch (ex) { out.innerHTML = `<p class="err">불러오지 못했어요: ${esc(ex.message || ex)}</p>`; }
+}
+async function adminStatus(u, name, st) {
+  const susp = st === 'suspended';
+  const note = await ask({ title: susp ? `${name}님을 이용 정지할까요?` : `${name}님의 이용을 허락할까요?`, icon: susp ? 'ban' : 'check', ok: susp ? '정지' : '허락', danger: susp,
+    text: susp ? '· 편지·메시지·단톡방 보내기와 받기가 막혀요\n· 로그인과 내 정보 보기, 탈퇴는 할 수 있어요\n· 언제든 다시 해제할 수 있어요\n메모(사유)를 남겨 주세요. 기록에만 남아요.' : '편지·메시지를 다시 주고받을 수 있어요.',
+    input: { value: '', placeholder: susp ? '예) 스팸 반복 (신고 r1)' : '메모 (선택)' } });
+  if (note === null) return false;
+  try { await api.adminSetStatus(u, st, note.trim().slice(0, 300)); toast(susp ? `${esc(name)}님을 정지했어요` : `${esc(name)}님의 이용을 허락했어요`, susp ? 'ban' : 'check'); refreshPeople().catch(() => {}); return true; }
+  catch (ex) { toast('바꾸지 못했어요: ' + esc(ex.message || ex), 'alert'); return false; }
+}
+async function drawAdminReports(out) {
+  const list = await api.adminReports(adminState.all);
+  const reason = k => (REPORT_REASONS.find(r => r[0] === k) || [k, k])[1];
+  const ev = e => {
+    const what = e.body ? esc(e.body) : e.image ? '<i>사진</i>' : e.file ? `<i>파일: ${esc(String(e.file).split('/').pop())}</i>` : '';
+    return `<li class="${e.deleted ? 'gone' : ''}"><b>${esc(e.from ? person(e.from).display_name : '?')}</b>${e.group ? ' <small>(단톡방)</small>' : ''}<span>${what}</span><time>${e.at ? esc(ago(e.at)) : ''}</time>
+      ${e.id && !e.deleted ? `<button type="button" class="mini" data-delmsg="${esc(e.id)}" title="이 메시지 지우기" aria-label="이 메시지 지우기">${ic('trash', 14, '#d6456e')}</button>` : e.deleted ? '<small>지움</small>' : ''}</li>`;
+  };
+  out.innerHTML = `<label class="check admin-all"><input type="checkbox" id="adAll" ${adminState.all ? 'checked' : ''}> 처리 완료된 신고도 보기</label>
+    ${list.length ? `<ul class="admin-list">${list.map(r => `<li class="rep-item ${r.status}">
+      <div class="ri-head"><b>${esc(reason(r.reason))}</b><span class="st-badge ${r.status === 'closed' ? 'ok' : r.status === 'reviewing' ? 'wait' : 'bad'}">${(REPORT_STATUS.find(x => x[0] === r.status) || ['', r.status])[1]}</span><time>${esc(ago(r.created_at))}</time></div>
+      <p class="ri-who">${esc(r.reporter_name || '탈퇴한 회원')} → <b>${esc(r.target_name || '탈퇴한 회원')}</b> ${r.target_status ? stBadge(r.target_status) : ''}</p>
+      ${r.detail ? `<p class="ri-detail">${esc(r.detail)}</p>` : ''}
+      <details><summary>대화 사본 ${(r.evidence || []).length}개</summary><ul class="ev-list">${(r.evidence || []).map(ev).join('') || '<li>없음</li>'}</ul></details>
+      <div class="ri-acts">
+        <div class="seg">${REPORT_STATUS.map(([k, n]) => `<button type="button" data-rst="${k}" data-rid="${esc(r.id)}" class="${r.status === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+        ${r.target_name ? (r.target_status === 'suspended' ? `<button type="button" class="btn ghost sm" data-ust="active" data-uid="${esc(r.target_id)}" data-uname="${esc(r.target_name)}">정지 해제</button>`
+          : `<button type="button" class="btn ghost sm danger" data-ust="suspended" data-uid="${esc(r.target_id)}" data-uname="${esc(r.target_name)}">${ic('ban', 14)} 이용 정지</button>`) : ''}
+      </div></li>`).join('')}</ul>` : `<p class="empty">${adminState.all ? '신고가 없어요' : '처리할 신고가 없어요'}</p>`}`;
+  $('#adAll', out).addEventListener('change', e => { adminState.all = e.target.checked; drawAdminReports(out); });
+  $$('[data-rst]', out).forEach(b => b.addEventListener('click', async () => {
+    try { await api.adminReportSet(b.dataset.rid, b.dataset.rst); drawAdminReports(out); } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }));
+  $$('[data-ust]', out).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) drawAdminReports(out); }));
+  $$('[data-delmsg]', out).forEach(b => b.addEventListener('click', async () => {
+    if (!(await ask({ title: '이 메시지를 지울까요?', text: '대화한 사람들 화면에서도 사라져요. 신고의 대화 사본은 남아요.', icon: 'trash', ok: '지우기', danger: true }))) return;
+    try { await api.adminDeleteMessage(b.dataset.delmsg); b.closest('li').classList.add('gone'); b.outerHTML = '<small>지움</small>'; toast('메시지를 지웠어요', 'trash'); }
+    catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }));
+}
+async function drawAdminUsers(out) {
+  out.innerHTML = `<input class="input" id="adQ" type="search" placeholder="이름 또는 ID(UUID)로 찾기" value="${esc(adminState.q)}" style="margin-bottom:10px"><div id="adUsers"><p class="empty">불러오는 중…</p></div>`;
+  const draw = async () => {
+    const box = $('#adUsers', out); if (!box) return;
+    const list = await api.adminUsers(adminState.q);
+    box.innerHTML = list.length ? `<ul class="admin-list">${list.map(u => `<li class="user-item">
+      ${avatar({ id: u.id, display_name: u.display_name, avatar_url: u.avatar_url })}
+      <div class="ui-main"><b>${esc(u.display_name)}${u.is_admin ? ` <span class="st-badge admin">관리자</span>` : ''}${u.id === S.me.id ? ' <small>(나)</small>' : ''}</b> ${stBadge(u.status)}
+        <small>가입 ${esc(new Date(u.created_at).toLocaleDateString('ko-KR'))} · 최근 접속 ${u.last_seen_at ? esc(ago(u.last_seen_at)) : '없음'}${u.reported ? ` · <b class="rep-n">신고 ${u.reported}건</b>` : ''}</small>
+        ${u.status === 'guardian_pending' ? `<small class="guard">법정대리인: ${esc(u.guardian_name || '-')} · ${esc(u.guardian_contact || '-')}${u.guardian_requested_at ? ` · 요청 ${esc(ago(u.guardian_requested_at))}` : ''}</small>` : ''}
+        <button type="button" class="link-btn uid" data-copy="${esc(u.id)}" title="ID 복사">${esc(u.id)}</button></div>
+      ${u.is_admin || u.id === S.me.id ? '' : u.status === 'active' ? `<button type="button" class="btn ghost sm danger" data-ust="suspended" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">정지</button>`
+        : `<button type="button" class="btn sm" data-ust="active" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">${u.status === 'guardian_pending' ? '승인' : '해제'}</button>`}
+    </li>`).join('')}</ul>` : '<p class="empty">찾는 회원이 없어요</p>';
+    $$('[data-copy]', box).forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy, 'ID를 복사했어요')));
+    $$('[data-ust]', box).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) draw(); }));
+  };
+  let t = null;
+  $('#adQ', out).addEventListener('input', e => { adminState.q = e.target.value; clearTimeout(t); t = setTimeout(() => draw().catch(() => {}), 300); });
+  await draw();
+}
+async function drawAdminLog(out) {
+  const list = await api.adminLog();
+  out.innerHTML = list.length ? `<ul class="admin-list log">${list.map(a => `<li><time>${esc(new Date(a.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</time>
+    <span><b>${esc(ADMIN_ACTIONS[a.action] || a.action)}</b>${a.target_name ? ` · ${esc(a.target_name)}` : ''}${a.note && a.action !== 'delete_message' ? `<small>${esc(a.note)}</small>` : ''}</span><small>${esc(a.admin_name || '')}</small></li>`).join('')}</ul>`
+    : '<p class="empty">아직 기록이 없어요</p>';
+}
+
 /* ID(UUID)로 친구 찾기 */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function copyText(t, done = '복사했어요') {
@@ -2657,7 +2763,7 @@ async function inviteLink() {
   return location.origin + location.pathname + '?invite=' + encodeURIComponent(S.inviteCode);
 }
 async function shareInvite(how) {
-  if (!isActive()) return toast('법정대리인 동의가 확인되면 친구를 초대할 수 있어요', 'moon');
+  if (!isActive()) return toast(notActiveMsg('친구를 초대할'), 'moon');
   let url;
   try { url = await inviteLink(); } catch (ex) { return toast('초대 링크를 만들지 못했어요: ' + esc(ex.message || ex), 'alert'); }
   if (how === 'share' && navigator.share) {
@@ -2988,7 +3094,7 @@ async function goLive() {
       if (old.id && (old.display_name !== p.display_name || old.avatar_url !== p.avatar_url || (old.bio || null) !== (p.bio || null)) && p.id !== S.me.id) {
         refreshPeople().catch(() => {});
       } else S.people.set(p.id, { ...old, last_seen_at: p.last_seen_at, status: p.status, mood_icon: p.mood_icon, mood_text: p.mood_text, mood_until: p.mood_until });
-      if (p.id === S.me.id) { S.profile = { ...S.profile, ...p }; renderMe(); }
+      if (p.id === S.me.id) { S.profile = { ...S.profile, ...p }; renderMe(); renderSuspendBanner(); }
       refreshSeen(); refreshMood();
     },
     presence(set) {
@@ -3068,6 +3174,8 @@ async function start() {
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
     api.multi().then(m => { S.multi = m; refreshFriends(); }).catch(() => {});
+    renderSuspendBanner();
+    api.isAdmin().then(a => { S.admin = a; if (a && S.tab === 'settings') render(); }).catch(() => {});
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
     reloadSocial();
     api.guestbook(S.me.id).then(g => { S.gb = g; if (S.tab === 'garden' && !S.editing) renderGarden(); }).catch(() => {});

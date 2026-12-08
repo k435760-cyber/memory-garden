@@ -176,6 +176,15 @@ export async function createSupabaseApi() {
     async renameGroup(g, name) { ok(await sb.rpc('mg_group_rename', { p_group: g, p_name: name })); },
     async leaveGroup(g) { ok(await sb.rpc('mg_group_leave', { p_group: g })); },
     async readGroup(g) { ok(await sb.rpc('mg_group_read', { p_group: g })); },
+    // 관리자 (서버가 관리자인지 확인한다)
+    async isAdmin() { return !!ok(await sb.rpc('mg_is_admin')); },
+    async adminStats() { return ok(await sb.rpc('mg_admin_stats')); },
+    async adminUsers(q) { return ok(await sb.rpc('mg_admin_users', { p_q: q || null })); },
+    async adminSetStatus(u, st, note) { ok(await sb.rpc('mg_admin_set_status', { p_user: u, p_status: st, p_note: note || null })); },
+    async adminReports(all) { return ok(await sb.rpc('mg_admin_reports', { p_all: !!all })); },
+    async adminReportSet(i, st) { ok(await sb.rpc('mg_admin_report_set', { p_id: i, p_status: st })); },
+    async adminDeleteMessage(i) { return ok(await sb.rpc('mg_admin_delete_message', { p_id: i })); },
+    async adminLog() { return ok(await sb.rpc('mg_admin_log')); },
     // 방장
     async kickGroup(g, u) { ok(await sb.rpc('mg_group_kick', { p_group: g, p_user: u })); },
     async giveOwner(g, u) { ok(await sb.rpc('mg_group_owner', { p_group: g, p_user: u })); },
@@ -304,6 +313,9 @@ export function createDemoApi() {
     { id: 'gm7', group_id: 'g1', sender_id: 'me', kind: 'bot', body: '모임까지 23일 남았어요! 회비는 31일 전까지 보내 주세요', created_at: t(8) },
   ];
   let bots = [{ id: 'b1', group_id: 'g1', body: '모임까지 얼마 안 남았어요! 회비는 31일 전까지 보내 주세요', next_at: new Date(new Date().setHours(9, 0, 0, 0) + 864e5).toISOString(), repeat: 'daily' }];
+  const adminReports = [{ id: 'r1', reporter_id: 'u3', reporter_name: '하린', target_id: 'u2', target_name: '도현', reason: 'spam', detail: '같은 광고 링크를 계속 보내요', status: 'open', created_at: t(90), closed_at: null,
+    evidence: [{ id: 'dm-x1', from: 'u2', body: '지금 가입하면 선물 드려요 → 링크', at: t(95), image: null, file: null, group: null }, { id: 'dm-x2', from: 'u3', body: '이거 뭐야?', at: t(94), image: null, file: null, group: null }] }];
+  const adminLog = [];
   const sys = (g, body) => { const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body, created_at: new Date().toISOString() }; gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30); };
   const nameOf = u => people.find(p => p.id === u)?.display_name + '님';
   const groupHooks = {};
@@ -537,6 +549,28 @@ export function createDemoApi() {
       const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body: name ? `눈사람 하나님이 방 이름을 '${name}'(으)로 바꿨어요` : '눈사람 하나님이 방 이름을 지웠어요', created_at: new Date().toISOString() };
       gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30);
     },
+    // 관리자 (데모: 미리보기에서는 관리자로 보여 준다)
+    async isAdmin() { return true; },
+    async adminStats() { return wait({ members: people.length, active: people.filter(p => p.status === 'active').length, pending: people.filter(p => p.status === 'guardian_pending').length, suspended: people.filter(p => p.status === 'suspended').length, seen_today: people.length, reports_open: adminReports.filter(r => r.status !== 'closed').length, letters: letters.length, messages: msgs.length + gmsgs.length, groups: groups.length }); },
+    async adminUsers(q) {
+      q = (q || '').trim().toLowerCase();
+      return wait(people.filter(p => !q || p.display_name.toLowerCase().includes(q) || p.id === q).map(p => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url, status: p.status, created_at: p.created_at, last_seen_at: p.last_seen_at,
+        reported: adminReports.filter(r => r.target_id === p.id).length, is_admin: p.id === 'me', ...(p.status === 'guardian_pending' ? { guardian_name: '김보호', guardian_contact: '010-0000-0000', guardian_requested_at: t(300) } : {}) })));
+    },
+    async adminSetStatus(u, st, note) {
+      if (u === 'me') throw new Error('내 계정은 바꿀 수 없어요');
+      const p = people.find(x => x.id === u), old = p.status; p.status = st;
+      adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: u, target_name: p.display_name, action: st === 'suspended' ? 'suspend' : old === 'guardian_pending' ? 'approve_guardian' : 'restore', note: note || null, created_at: new Date().toISOString() });
+    },
+    async adminReports(all) { return wait(adminReports.filter(r => all || r.status !== 'closed').map(r => ({ ...r, target_status: people.find(p => p.id === r.target_id)?.status }))); },
+    async adminReportSet(i, st) { const r = adminReports.find(x => x.id === i); r.status = st; r.closed_at = st === 'closed' ? new Date().toISOString() : null; adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: i, target_name: null, action: 'report_' + st, note: null, created_at: new Date().toISOString() }); },
+    async adminDeleteMessage(i) {
+      adminReports.forEach(r => { r.evidence = r.evidence.map(e => e.id === i ? { ...e, deleted: true } : e); });
+      msgs = msgs.filter(m => m.id !== i); gmsgs = gmsgs.filter(m => m.id !== i);
+      adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: 'u2', target_name: '도현', action: 'delete_message', note: i, created_at: new Date().toISOString() });
+      return null;
+    },
+    async adminLog() { return wait(adminLog.map(x => ({ ...x }))); },
     async leaveGroup(g) { groups = groups.filter(x => x.id !== g); bots = bots.filter(b => b.group_id !== g); },
     async kickGroup(g, u) {
       const gr = groups.find(x => x.id === g); gr.members = gr.members.filter(x => x.user_id !== u);
