@@ -2907,7 +2907,7 @@ function calItemHTML(e) {
   const w = evWith(e);
   return `<button type="button" class="cal-ev ${w ? 'shared' : ''}" data-ev="${esc(e.id)}">
     <span class="ce-time">${e.at ? fmtTime(e.at) : '하루 종일'}</span>
-    <span class="ce-main"><b>${esc(e.title)}</b>${w ? `<small>${avatar(person(w))}${esc(person(w).display_name)}님과 함께</small>` : e.note ? `<small>${esc(e.note.slice(0, 40))}</small>` : ''}</span>
+    <span class="ce-main"><b>${esc(e.title)}${e.remind != null ? `<i class="ce-bell" title="알림: ${esc(remindLabel(e))}">${ic('bell', 11)}</i>` : ''}</b>${w ? `<small>${avatar(person(w))}${esc(person(w).display_name)}님과 함께</small>` : e.note ? `<small>${esc(e.note.slice(0, 40))}</small>` : ''}</span>
     <span class="ce-d">${dLabel(e.day)}</span></button>`;
 }
 function drawCal() {
@@ -2932,10 +2932,23 @@ function drawCal() {
     const up = CAL.list.filter(e => e.day >= today && calVisible(e)).sort((a, b) => (a.day + (a.at || '')) < (b.day + (b.at || '')) ? -1 : 1).slice(0, 4);
     list = `<div class="cal-lh"><b>다가오는 일정</b></div>${up.map(e => calItemHTML(e).replace('<span class="ce-time">', `<span class="ce-time"><em>${fmtDay(e.day).replace(/\(.\)/, '')}</em>`)).join('') || '<p class="empty cal-empty">다가오는 일정이 없어요</p>'}`;
   }
+  const open = S.settings.calOpen !== false;
+  box.classList.toggle('folded', !open);
+  const toggle = `<button type="button" class="cal-fold" id="calFold" aria-expanded="${open}" aria-label="${open ? '캘린더 접기' : '캘린더 펼치기'}" title="${open ? '접기' : '펼치기'}">${ic('chevron', 16)}</button>`;
+  if (!open) {
+    const nx = CAL.list.filter(e => e.day >= today && calVisible(e)).sort((a, b) => (a.day + (a.at || '')) < (b.day + (b.at || '')) ? -1 : 1)[0];
+    const todayN = CAL.list.filter(e => e.day === today && calVisible(e)).length;
+    box.innerHTML = `<div class="cal-head"><h3>${ic('calendar', 18)} 캘린더</h3>
+      <button type="button" class="cal-peek" id="calPeek">${nx ? `<span class="ce-d">${dLabel(nx.day)}</span><b>${esc(nx.title)}</b><small>${fmtDay(nx.day, nx.at)}</small>` : '<small>다가오는 일정이 없어요</small>'}${todayN ? `<span class="cal-today-n">오늘 ${todayN}개</span>` : ''}</button>
+      ${toggle}</div>`;
+    const unfold = () => { S.settings.calOpen = true; saveSettings(S.settings); drawCal(); };
+    $('#calFold', box).addEventListener('click', unfold); $('#calPeek', box).addEventListener('click', unfold);
+    return;
+  }
   box.innerHTML = `<div class="cal-head"><h3>${ic('calendar', 18)} 캘린더</h3>
       <div class="cal-nav"><button type="button" class="cal-arrow prev" data-cm="-1" aria-label="이전 달">${ic('chevron', 16)}</button><b>${y}년 ${mo + 1}월</b><button type="button" class="cal-arrow" data-cm="1" aria-label="다음 달">${ic('chevron', 16)}</button>
       ${ymd(v).slice(0, 7) !== today.slice(0, 7) ? '<button type="button" class="link-btn" data-cm="0">오늘</button>' : ''}</div>
-      <button type="button" class="btn sm" id="calAdd">${ic('plus', 14)} 일정</button></div>
+      <button type="button" class="btn sm" id="calAdd">${ic('plus', 14)} 일정</button>${toggle}</div>
     <div class="cal-grid">${WD.map((w, i) => `<span class="cal-wd${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}">${w}</span>`).join('')}${cells}</div>
     <div class="cal-list">${list}</div>
     <p class="note cal-tip">${ic('chat', 13)} 1:1 대화방에서 <code>/일정추가 내일 7시 영화</code>처럼 적으면 두 사람 캘린더에 함께 들어가요. <code>/일정</code>은 함께 보는 일정 목록이에요.</p>`;
@@ -2952,6 +2965,7 @@ function drawCal() {
     drawCal();
   }));
   $('#calAdd', box).addEventListener('click', () => openEventEditor({ day: CAL.sel || today }));
+  $('#calFold', box).addEventListener('click', () => { S.settings.calOpen = false; saveSettings(S.settings); drawCal(); });
   $('[data-add]', box)?.addEventListener('click', e => openEventEditor({ day: e.currentTarget.dataset.add }));
   $$('[data-ev]', box).forEach(b => b.addEventListener('click', () => { const e = CAL.list.find(x => x.id === b.dataset.ev); if (e) openEventEditor({ ev: e }); }));
 }
@@ -2969,6 +2983,7 @@ function openEventEditor({ ev = null, day = null, partner = null, title = '', at
     <label class="field"><span>제목</span><input class="input" id="evTitle" maxlength="60" required placeholder="예) 서윤이랑 영화" value="${esc(ev?.title || title)}"></label>
     <div class="ev-row"><label class="field"><span>날짜</span><input class="input" type="date" id="evDay" required value="${esc(ev?.day || day || ymd(new Date()))}" min="2000-01-01" max="2100-12-31"></label>
       <label class="field"><span>시간 <small>비우면 하루 종일</small></span><input class="input" type="time" id="evTime" value="${esc((ev?.at || at || '').slice(0, 5))}"></label></div>
+    <label class="field"><span>${ic('bell', 13)} 알림 <small>앱을 열어 두었거나 다음에 열 때 알려 줘요</small></span><select class="input" id="evRemind">${remindOptions(ev ? ev.at : at, ev ? ev.remind : remindDefault(at))}</select></label>
     <label class="field"><span>메모 <small>선택</small></span><textarea class="input textarea" id="evNote" rows="2" maxlength="300" placeholder="장소, 준비물 등">${esc(ev?.note || '')}</textarea></label>
     ${ev ? (w ? `<p class="ev-with">${avatar(person(w))}<span><b>${esc(person(w).display_name)}</b>님과 함께 보는 일정이에요<small>두 사람 모두 고치거나 지울 수 있어요</small></span></p>` : `<p class="ev-with solo">${ic('lock', 15)} 나만 보는 일정이에요</p>`)
       : `<label class="field"><span>누구와 볼까요</span><select class="input" id="evWith"><option value="">나만 보기</option>${friends.map(p => `<option value="${esc(p.id)}" ${p.id === w ? 'selected' : ''}>${esc(p.display_name)}님과 함께</option>`).join('')}</select></label>
@@ -2976,6 +2991,12 @@ function openEventEditor({ ev = null, day = null, partner = null, title = '', at
     <p class="err" id="evErr"></p>
     <div class="ev-acts">${ev ? `<button type="button" class="btn ghost danger" id="evDel">${ic('trash', 15)} 지우기</button>` : ''}<span></span><button type="button" class="btn ghost" id="evCancel">닫기</button><button class="btn" id="evSave">${ev ? '저장' : '추가'}</button></div></form>`);
   const f = $('#evForm');
+  // 시간을 넣거나 지우면 알림 고르기도 바뀐다 (하루 종일이면 오전 9시 기준)
+  let hadTime = !!$('#evTime', f).value;
+  $('#evTime', f).addEventListener('input', e => {
+    const has = !!e.target.value; if (has === hadTime) return; hadTime = has;
+    const cur = $('#evRemind', f).value; $('#evRemind', f).innerHTML = remindOptions(has, cur === '' ? null : has ? remindDefault(true) : +cur);
+  });
   $('#evWith', f)?.addEventListener('change', e => { $('#evTellRow', f).hidden = !e.target.value; });
   $('#evCancel', f).addEventListener('click', closeModal);
   $('#evDel', f)?.addEventListener('click', async () => {
@@ -2985,7 +3006,8 @@ function openEventEditor({ ev = null, day = null, partner = null, title = '', at
   });
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    const data = { title: $('#evTitle', f).value.trim(), day: $('#evDay', f).value, at: $('#evTime', f).value || null, note: $('#evNote', f).value.trim() || null };
+    const rv = $('#evRemind', f).value;
+    const data = { title: $('#evTitle', f).value.trim(), day: $('#evDay', f).value, at: $('#evTime', f).value || null, note: $('#evNote', f).value.trim() || null, remind: rv === '' ? null : +rv };
     if (!data.title) return ($('#evErr', f).textContent = '제목을 적어 주세요');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.day)) return ($('#evErr', f).textContent = '날짜를 골라 주세요');
     const btn = $('#evSave', f); btn.disabled = true;
@@ -3007,6 +3029,36 @@ function openEventEditor({ ev = null, day = null, partner = null, title = '', at
   if (!ev && !title) setTimeout(() => $('#evTitle', f)?.focus(), 60);
 }
 const eventMsg = e => `📅 일정 추가 · ${fmtDay(e.day, e.at)}\n${e.title}`;
+// 알림 시각: 시간이 있으면 몇 분 전, 하루 종일이면 오전 9시 기준
+const REMIND_AT = [['', '알림 없음'], ['0', '정시에'], ['10', '10분 전'], ['30', '30분 전'], ['60', '1시간 전'], ['180', '3시간 전'], ['1440', '하루 전']];
+const REMIND_DAY = [['', '알림 없음'], ['0', '당일 오전 9시'], ['1440', '전날 오전 9시']];
+const remindDefault = at => (at ? 30 : 0);
+const remindLabel = e => e.remind == null ? '' : ((e.at ? REMIND_AT : REMIND_DAY).find(([v]) => v === String(e.remind))?.[1] || (e.at ? `${e.remind}분 전` : ''));
+function remindOptions(at, cur) {
+  const list = at ? REMIND_AT : REMIND_DAY, v = cur === null ? '' : String(cur);
+  const pick = list.some(([k]) => k === v) ? v : String(remindDefault(at));
+  return list.map(([k, n]) => `<option value="${k}" ${k === pick ? 'selected' : ''}>${n}</option>`).join('');
+}
+// 알림함·알림에서 그날 캘린더로
+function showCalDay(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return setTab('garden');
+  const d = fromYmd(day); CAL.view = new Date(d.getFullYear(), d.getMonth(), 1); CAL.sel = day;
+  if (!S.settings.calOpen) { S.settings.calOpen = true; saveSettings(S.settings); }
+  setTab('garden'); loadEvents();
+  setTimeout(() => $('#calCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+}
+// 실시간 일정 알림: 제목을 찾아 붙이고 토스트 · 기기 알림
+async function onEventReminder(n) {
+  if (!n.event) {
+    let e = CAL.list.find(x => x.id === n.event_id);
+    if (!e) { await loadEvents(true); e = CAL.list.find(x => x.id === n.event_id); }
+    if (e) n.event = { title: e.title, day: e.day, at: e.at };
+  }
+  const x = eventNotifText(n);
+  chime(); renderBadges(); drawNotifs();
+  toast(`${ic('bell', 13)} <b>${esc(x.title)}</b><br><small>${esc(x.sub)}</small>`, 'calendar', () => showCalDay(n.event?.day));
+  notify('일정 알림', `${x.title} · ${x.sub}`, { t: 'notifs' }, 'event-' + n.event_id);
+}
 
 /* ---------- 1:1 대화방 명령어: /일정추가, /일정 ---------- */
 const CHAT_CMDS = [['/일정추가', '날짜 시간 제목', '두 사람 캘린더에 일정 넣기 (예: 내일 저녁 7시 영화)'], ['/일정', '', '함께 보는 일정 보기']];
@@ -3044,7 +3096,7 @@ async function addEventFromChat(dest, arg) {
   if (!p.title) return openEventEditor({ partner: dest.to, day: p.day, at: p.at, tell: true });
   if (!isActive()) return toast(notActiveMsg('일정을 만들'), 'moon');
   try {
-    const x = await api.addEvent({ partner: dest.to, title: p.title, day: p.day, at: p.at });
+    const x = await api.addEvent({ partner: dest.to, title: p.title, day: p.day, at: p.at, remind: remindDefault(p.at) });
     if (CAL.ok !== false) CAL.list.push(x);
     sendText(dest, eventMsg(x));
     drawCal(); drawRoomEvents();
@@ -3764,8 +3816,17 @@ const NOTIF = {
   follow: ['userPlus', '님이 나를 팔로우하기 시작했어요'], follow_request: ['lock', '님이 팔로우를 요청했어요'], follow_accept: ['userCheck', '님이 팔로우 요청을 수락했어요'],
   like: ['heart', '님이 내 게시물을 좋아해요'], comment: ['chat', '님이 내 게시물에 댓글을 남겼어요'], reply: ['reply', '님이 내 댓글에 답글을 남겼어요'],
   crush: ['heart', '님과 서로 좋아하고 있었어요!'],
+  event: ['calendar', ''],
 };
 const unreadNotifs = () => S.notifs.filter(n => !n.read_at && n.kind !== 'follow_request' && !isBlocked(n.actor)).length;
+// 일정 알림 글자: '서윤이랑 영화' · 12월 10일(목) 오후 7:30 · 30분 뒤
+function eventNotifText(n) {
+  const e = n.event; if (!e) return { title: '일정 알림', sub: '지워진 일정이에요' };
+  const [y, mo, d] = e.day.split('-').map(Number), [h, mi] = (e.at || '09:00').split(':').map(Number);
+  const mins = Math.round((new Date(y, mo - 1, d, h, mi) - Date.now()) / 60000);
+  const rel = !e.at ? dLabel(e.day) : mins > 1440 ? dLabel(e.day) : mins >= 60 ? `${Math.floor(mins / 60)}시간${mins % 60 ? ` ${mins % 60}분` : ''} 뒤` : mins > 0 ? `${mins}분 뒤` : mins > -5 ? '지금' : '';
+  return { title: e.title, sub: `${fmtDay(e.day, e.at)}${rel ? ' · ' + rel : ''}` };
+}
 let nfOpen = null; // 알림함을 열었을 때 새 알림이던 것들
 function openNotifs() {
   nfOpen = new Set(S.notifs.filter(n => !n.read_at).map(n => n.id));
@@ -3779,6 +3840,13 @@ function openNotifs() {
   api.notifications().then(n => { S.notifs = n; drawNotifs(); renderBadges(); }).catch(() => {});
 }
 function notifRow(n) {
+  if (n.kind === 'event') {
+    const x = eventNotifText(n), w = n.actor !== S.me.id ? person(n.actor) : null;
+    return `<div class="nf-row ev ${nfOpen?.has(n.id) ? 'new' : ''}" data-nf="${esc(n.id)}">
+      <span class="nf-av nf-cal">${ic('calendar', 20, '#fff')}</span>
+      <button type="button" class="nf-txt" data-nev="${esc(n.event?.day || '')}"><span><b>일정 알림</b> ${esc(x.title)}${w ? ` <small class="nf-with">· ${esc(w.display_name)}님과</small>` : ''}</span><small>${esc(x.sub)}</small></button>
+      <span class="nf-go">${ic('chevron', 15)}</span></div>`;
+  }
   const a = person(n.actor), [icn, txt] = NOTIF[n.kind] || ['bell', ''];
   const action = n.kind === 'follow' || n.kind === 'follow_accept' ? followBtn(n.actor) : n.post_id ? `<span class="nf-go">${ic('chevron', 15)}</span>` : '';
   return `<div class="nf-row ${nfOpen?.has(n.id) ? 'new' : ''}" data-nf="${esc(n.id)}">
@@ -3788,7 +3856,7 @@ function notifRow(n) {
 }
 function drawNotifs() {
   const box = $('#nfBody'); if (!box) return;
-  const reqs = incomingReqs(), list = S.notifs.filter(n => n.kind !== 'follow_request' && !isBlocked(n.actor) && (S.people.has(n.actor)));
+  const reqs = incomingReqs(), list = S.notifs.filter(n => n.kind !== 'follow_request' && !isBlocked(n.actor) && (n.kind === 'event' || S.people.has(n.actor)));
   const fresh = list.filter(n => nfOpen?.has(n.id)), old = list.filter(n => !nfOpen?.has(n.id));
   const r = recs(5);
   box.innerHTML = `
@@ -3804,6 +3872,7 @@ function drawNotifs() {
   $$('[data-nu]', box).forEach(b => b.addEventListener('click', () => openProfileCard(b.dataset.nu)));
   $$('[data-np]', box).forEach(b => b.addEventListener('click', () => openPost(b.dataset.np, { focus: true })));
   $$('[data-ncr]', box).forEach(b => b.addEventListener('click', openCrushes));
+  $$('[data-nev]', box).forEach(b => b.addEventListener('click', () => { closeModal(); showCalDay(b.dataset.nev); }));
   $$('[data-acc]', box).forEach(b => b.addEventListener('click', () => answerRequest(b.dataset.acc, true)));
   $$('[data-dec]', box).forEach(b => b.addEventListener('click', () => answerRequest(b.dataset.dec, false)));
   bindFollowBtns(box);
@@ -3829,6 +3898,7 @@ function onNotification(n) {
   if (!S.people.has(n.actor)) refreshPeople().catch(() => {});
   if (n.kind === 'follow_request' || n.kind === 'follow_accept') reloadReqs();
   if (n.kind === 'follow_accept') { reloadSocial(); refreshFeed(); }
+  if (n.kind === 'event') return onEventReminder(n);
   if (n.kind === 'crush') {
     const c = crushOf(n.actor); if (c) c.mutual = true; refreshFriends();
     notify('Memory Garden', '서로 좋아하는 사람이 생겼어요!', { t: 'notifs' }, 'notif-crush');

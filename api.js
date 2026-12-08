@@ -213,17 +213,17 @@ export async function createSupabaseApi() {
     async declineRequest(id) { ok(await sb.from('mg_follow_requests').delete().eq('requester', id).eq('target', me.id)); },
     // 알림함
     async notifications() {
-      return ok(await sb.from('mg_notifications').select('id,actor,kind,post_id,comment_id,created_at,read_at,comment:mg_post_comments(body)')
+      return ok(await sb.from('mg_notifications').select('id,actor,kind,post_id,comment_id,event_id,created_at,read_at,comment:mg_post_comments(body),event:mg_events(title,day,at)')
         .eq('user_id', me.id).order('created_at', { ascending: false }).limit(100));
     },
     async readNotifications() { ok(await sb.from('mg_notifications').update({ read_at: new Date().toISOString() }).eq('user_id', me.id).is('read_at', null)); },
     async deleteNotification(id) { ok(await sb.from('mg_notifications').delete().eq('id', id)); },
     // 캘린더: 나만 보는 일정 + 1:1 대화 상대와 함께 보는 일정 (from·to: 'YYYY-MM-DD')
     async events(from, to) {
-      return ok(await sb.from('mg_events').select('id,owner,partner,title,day,at,note,created_at').gte('day', from).lte('day', to).order('day').order('at', { nullsFirst: true }).limit(1000));
+      return ok(await sb.from('mg_events').select('id,owner,partner,title,day,at,note,remind,created_at').gte('day', from).lte('day', to).order('day').order('at', { nullsFirst: true }).limit(1000));
     },
-    async addEvent(e) { return ok(await sb.from('mg_events').insert({ partner: e.partner || null, title: e.title, day: e.day, at: e.at || null, note: e.note || null }).select('id,owner,partner,title,day,at,note,created_at').single()); },
-    async editEvent(id, e) { return ok(await sb.from('mg_events').update({ title: e.title, day: e.day, at: e.at || null, note: e.note || null }).eq('id', id).select('id,owner,partner,title,day,at,note,created_at').single()); },
+    async addEvent(e) { return ok(await sb.from('mg_events').insert({ partner: e.partner || null, title: e.title, day: e.day, at: e.at || null, note: e.note || null, remind: e.remind ?? null }).select('id,owner,partner,title,day,at,note,remind,created_at').single()); },
+    async editEvent(id, e) { return ok(await sb.from('mg_events').update({ title: e.title, day: e.day, at: e.at || null, note: e.note || null, remind: e.remind ?? null }).eq('id', id).select('id,owner,partner,title,day,at,note,remind,created_at').single()); },
     async deleteEvent(id) { ok(await sb.from('mg_events').delete().eq('id', id)); },
     // 함께 보는 일정이 바뀌면 알려 준다. 캘린더 기능이 서버에 있을 때만 따로 구독한다
     liveEvents(fn) {
@@ -497,10 +497,19 @@ export function createDemoApi() {
   // 데모 일정: 이번 달 며칠에 몇 개
   const dd = n => { const d = new Date(Date.now() + n * 86400e3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   let events = [
-    { id: 'e1', owner: 'me', partner: 'u1', title: '서윤이랑 영화', day: dd(2), at: '19:30:00', note: '팝콘은 내가 살게', created_at: t(300) },
-    { id: 'e2', owner: 'me', partner: null, title: '기말 과제 제출', day: dd(5), at: '23:59:00', note: null, created_at: t(900) },
-    { id: 'e3', owner: 'u3', partner: 'me', title: '도현 생일 파티 준비', day: dd(9), at: null, note: null, created_at: t(2000) },
+    { id: 'e1', owner: 'me', partner: 'u1', title: '서윤이랑 영화', day: dd(2), at: '19:30:00', note: '팝콘은 내가 살게', remind: 30, created_at: t(300) },
+    { id: 'e2', owner: 'me', partner: null, title: '기말 과제 제출', day: dd(5), at: '23:59:00', note: null, remind: 1440, created_at: t(900) },
+    { id: 'e3', owner: 'u3', partner: 'me', title: '도현 생일 파티 준비', day: dd(9), at: null, note: null, remind: 0, created_at: t(2000) },
   ];
+  // 데모: 알림 시각이 10분 안이면 그때 알림함에 넣는다 (서버에서는 pg_cron 이 매분 확인)
+  const remindTimers = new Map();
+  const remindLater = e => {
+    clearTimeout(remindTimers.get(e.id));
+    if (e.remind == null) return;
+    const [y, mo, d] = e.day.split('-').map(Number), [h, mi] = (e.at || '09:00').split(':').map(Number);
+    const ms = new Date(y, mo - 1, d, h, mi).getTime() - e.remind * 60000 - Date.now();
+    if (ms > -60000 && ms < 10 * 60000) remindTimers.set(e.id, setTimeout(() => events.includes(e) && pushNotif({ actor: 'me', kind: 'event', event_id: e.id, event: { title: e.title, day: e.day, at: e.at } }), Math.max(0, ms)));
+  };
   const pushNotif = n => { const x = { id: 'n' + id++, post_id: null, comment_id: null, created_at: new Date().toISOString(), read_at: null, user_id: 'me', ...n }; notifs.unshift(x); h.notification?.(x); };
   const wait = (v, ms = 120) => new Promise(r => setTimeout(() => r(v), ms));
   return {
@@ -722,10 +731,10 @@ export function createDemoApi() {
     async events(from, to) { return wait(events.filter(e => e.day >= from && e.day <= to && !(e.partner && isBlocked(e.owner === 'me' ? e.partner : e.owner))).map(e => ({ ...e }))); },
     async addEvent(e) {
       if (!e.title?.trim()) throw new Error('일정 이름을 적어 주세요');
-      const x = { id: 'e' + id++, owner: 'me', partner: e.partner || null, title: e.title.trim().slice(0, 60), day: e.day, at: e.at || null, note: e.note || null, created_at: new Date().toISOString() };
-      events.push(x); return wait({ ...x }, 150);
+      const x = { id: 'e' + id++, owner: 'me', partner: e.partner || null, title: e.title.trim().slice(0, 60), day: e.day, at: e.at || null, note: e.note || null, remind: e.remind ?? null, created_at: new Date().toISOString() };
+      events.push(x); remindLater(x); return wait({ ...x }, 150);
     },
-    async editEvent(eid, e) { const x = events.find(v => v.id === eid); Object.assign(x, { title: e.title, day: e.day, at: e.at || null, note: e.note || null }); return wait({ ...x }, 120); },
+    async editEvent(eid, e) { const x = events.find(v => v.id === eid); Object.assign(x, { title: e.title, day: e.day, at: e.at || null, note: e.note || null, remind: e.remind ?? null }); remindLater(x); return wait({ ...x }, 120); },
     async deleteEvent(eid) { events = events.filter(v => v.id !== eid); },
     liveEvents() { return () => {}; },
     async acceptRequest(x) {
