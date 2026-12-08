@@ -923,7 +923,7 @@ function renderGarden() {
       </div>
     </div>
     ${editing ? '' : `<div class="garden-extra">${countdownCard()}${wy ? `<button type="button" class="card wrapped-banner" id="wrappedBtn">
-      <span class="wb-ic">${ic('sparkle', 26, '#c4a36a')}</span>
+      <span class="wb-ic">${ic('sparkle', 26, '#8a8fb5')}</span>
       <span><b>${wy} 나의 정원 결산</b><small>올해 주고받은 마음을 한 장으로 모아 봤어요</small></span>
       <span class="wb-go">보기 ›</span></button>` : ''}</div>`}`;
   $('[data-go="write"]', el).addEventListener('click', () => setTab('write'));
