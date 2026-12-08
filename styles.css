@@ -765,8 +765,11 @@ html.dark .edit-tile .et-ic.pink { background: #4b3050; color: #ffb3c9; }
   .room-head .back { display: block; }
   .kinds { grid-template-columns: repeat(4, 1fr); }
   .radio-cards { grid-template-columns: 1fr; }
-  .pp-sec { grid-template-columns: 36px 1fr; gap: 10px; }
-  .pp-icon { width: 36px; height: 36px; }
+  /* 휴대폰: 아이콘은 제목 옆에만, 내용은 화면 폭 전체를 쓴다 */
+  .pp-sec { display: block; position: relative; }
+  .pp-icon { position: absolute; top: 16px; left: 0; width: 36px; height: 36px; }
+  .pp-icon svg { width: 18px; height: 18px; }
+  .pp-body h3 { display: flex; align-items: center; min-height: 36px; margin: 0 0 10px 46px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
