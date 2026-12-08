@@ -3112,9 +3112,10 @@ function openMe(draft = null) {
           <button type="button" class="cv auto ${d.cover ? '' : 'on'}" data-cover="" role="radio" aria-checked="${!d.cover}" title="자동"><span style="${coverCSS({ id: p.id })}"></span><small>자동</small></button>
           ${Object.entries(COVERS).map(([k, [n]]) => `<button type="button" class="cv ${d.cover === k ? 'on' : ''}" data-cover="${k}" role="radio" aria-checked="${d.cover === k}" title="${n}"><span style="${coverCSS({ cover: k })}"></span><small>${n}</small></button>`).join('')}
         </div></div>
-      <div class="field"><span class="label">${ic('sparkle', 16)} 상태 메시지</span><button type="button" class="btn ghost sm mood-edit" id="mMood">${moodOf(p) ? moodChip(p.id) : '기분과 한마디 남기기'}</button></div>
+      <div class="field"><span class="label">${ic('sparkle', 16)} 상태 메시지</span>${(() => { const m = moodOf(p);
+          return `<button type="button" class="edit-tile" id="mMood"><span class="et-ic">${ic(m?.mood_icon || 'sparkle', 18)}</span><span class="et-txt"><b>${m ? esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '') : '기분과 한마디 남기기'}</b><small>${m ? (m.mood_until ? `${new Date(m.mood_until).getMonth() + 1}/${new Date(m.mood_until).getDate()} ${clock(m.mood_until)}까지 보여요` : '지울 때까지 보여요') : '친구 목록과 대화방에 보여요'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button>`; })()}</div>
       <div class="field"><span class="label">${ic('music', 16)} 취향 카드</span>
-        <button type="button" class="btn ghost sm taste-edit" id="mTaste">${tasteSummary(p) || '좋아하는 노래 · 취미 · 취향 적기'}</button></div>
+        <button type="button" class="edit-tile" id="mTaste"><span class="et-ic pink">${ic('music', 18)}</span><span class="et-txt"><b>${tasteSummary(p) ? esc(tasteSummary(p)) : '취향 카드 채우기'}</b><small>${tasteSummary(p) ? '눌러서 고치기' : '좋아하는 노래 · 취미 · 취향'}</small></span><span class="et-go">${ic('chevron', 16)}</span></button></div>
       <div class="field"><span class="label">${ic('idcard', 16)} 내 ID <small style="font-weight:400;color:var(--ink-faint)">친구가 이 ID로 나를 찾을 수 있어요</small></span>
         <div class="uuid-row"><code id="mUuid">${esc(S.me.id)}</code><button type="button" class="btn ghost sm" id="mCopyId">${ic('copy', 15)} 복사</button></div>
         ${S.me.email ? `<small class="me-mail">${ic('lock', 12)} 로그인한 Google 계정: ${esc(S.me.email)} (나만 보여요)</small>` : ''}</div>

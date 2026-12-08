@@ -533,6 +533,18 @@ html.dark .room-head .mini.timer-on { background: #383368; }
 .sb-mood { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 8px; padding: 6px 10px; border: 1px dashed var(--line); border-radius: 14px; background: transparent; color: var(--ink-soft); font-size: 13px; cursor: pointer; }
 .sb-mood:hover { background: var(--ice); }
 .sb-mood .mood { margin: 0; }
+.edit-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
+.edit-tile:hover { background: #f6f3ff; border-color: #d8cff8; }
+.edit-tile .et-ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 12px; background: #ece6fd; color: #6c5fd6; }
+.edit-tile .et-ic.pink { background: #fde6ee; color: #d2557f; }
+.edit-tile .et-txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.edit-tile .et-txt b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-tile .et-txt small { font-size: 12px; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-tile .et-go { flex: none; color: var(--ink-faint); transform: rotate(-90deg); display: grid; }
+html.dark .edit-tile { background: var(--surface, #262a4e); border-color: #3a3e6c; }
+html.dark .edit-tile:hover { background: #2f3360; }
+html.dark .edit-tile .et-ic { background: #383368; color: #c3b6ff; }
+html.dark .edit-tile .et-ic.pink { background: #4b3050; color: #ffb3c9; }
 .mood-edit { justify-content: flex-start; width: fit-content; max-width: 100%; }
 .mood-edit .mood { margin: 0; }
 .mood-icons { display: flex; flex-wrap: wrap; gap: 6px; }
