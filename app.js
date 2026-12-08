@@ -701,11 +701,20 @@ function renderMe() {
   renderPolicyNotice();
   renderSidebar();
 }
-// 이용 정지 안내
-function renderSuspendBanner() {
-  const el = $('#suspendBanner'); if (!el) return;
-  el.hidden = S.profile?.status !== 'suspended';
-  if (!el.hidden) el.innerHTML = `${ic('ban', 16)}<span>운영 정책 위반으로 <b>이용이 정지된 계정</b>이에요. 편지·메시지를 보내거나 받을 수 없어요. 문의: ${esc(CONFIG.CONTACT_EMAIL)}</span>`;
+// 이용 정지: 로그인해도 아무것도 쓸 수 없게 잠근다 (서버도 정지 계정의 읽기·쓰기를 모두 막음)
+function showLocked(st) {
+  $('#app').hidden = true; $('#landing').hidden = true;
+  const banned = st === 'banned';
+  const body = openModal(`<div class="locked">
+    <div class="big-ic">${ic('ban', 44, '#d6456e')}</div>
+    <h2>${banned ? '가입할 수 없는 계정이에요' : '이용이 정지된 계정이에요'}</h2>
+    <p>${banned ? '운영 정책 위반으로 이용이 정지되었던 Google 계정이라 다시 가입할 수 없어요.' : '운영 정책 위반으로 이용이 정지되어 Memory Garden을 이용할 수 없어요.'}</p>
+    <p class="sub">잘못된 조치라고 생각되면 ${esc(CONFIG.CONTACT_EMAIL)} 로 알려 주세요.</p>
+    <p class="err" id="lkErr"></p>
+    <div class="modal-foot"><div class="sub">${banned ? '' : '<button type="button" class="btn ghost sm danger" id="lkLeave">회원 탈퇴 (정보 삭제)</button>'}</div><button type="button" class="btn" id="lkOut">${ic('logout', 16)} 로그아웃</button></div>
+  </div>`, { locked: true });
+  $('#lkOut', body).addEventListener('click', signOutNow);
+  $('#lkLeave', body)?.addEventListener('click', () => leaveNow($('#lkErr', body)));
 }
 // 개인정보 처리방침 개정 안내 (시행 7일 전부터, 닫으면 이 기기에서는 다시 안 보임)
 function renderPolicyNotice() {
@@ -2529,17 +2538,17 @@ async function friendsMenu() {
 // 신고 처리 · 회원 이용 정지/해제 · 법정대리인 동의 승인 · 조치 기록. 서버 함수가 관리자인지 다시 확인한다.
 const ADMIN_STATUS = { active: ['이용 중', 'ok'], guardian_pending: ['동의 대기', 'wait'], suspended: ['정지', 'bad'] };
 const REPORT_STATUS = [['open', '접수'], ['reviewing', '확인 중'], ['closed', '처리 완료']];
-const ADMIN_ACTIONS = { suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
-let adminState = { tab: 'reports', q: '', all: false };
+const ADMIN_ACTIONS = { unblock: '차단 해제', unban: '재가입 허용', suspend: '이용 정지', restore: '정지 해제', approve_guardian: '법정대리인 동의 승인', delete_message: '메시지 삭제', report_open: '신고 다시 열기', report_reviewing: '신고 확인 중', report_closed: '신고 처리 완료' };
+let adminState = { tab: 'reports', q: '', all: false, blockUser: null };
 const stBadge = st => { const [t, c] = ADMIN_STATUS[st] || [st, '']; return `<span class="st-badge ${c}">${t}</span>`; };
 async function openAdmin(tab = adminState.tab) {
   if (!S.admin) return;
   adminState.tab = tab;
   const body = openModal(`<h2>${ic('lock', 22, '#7b74d6')} 관리자</h2>
     <div class="admin-stats" id="adStats"></div>
-    <div class="seg admin-tabs">${[['reports', '신고'], ['users', '회원'], ['log', '기록']].map(([k, n]) => `<button type="button" data-atab="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
+    <div class="seg admin-tabs">${[['reports', '신고'], ['users', '회원'], ['blocks', '차단'], ['log', '기록']].map(([k, n]) => `<button type="button" data-atab="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
     <div id="adBody"><p class="empty">불러오는 중…</p></div>`, { wide: true });
-  $$('[data-atab]', body).forEach(b => b.addEventListener('click', () => openAdmin(b.dataset.atab)));
+  $$('[data-atab]', body).forEach(b => b.addEventListener('click', () => { if (b.dataset.atab === 'blocks') adminState.blockUser = null; openAdmin(b.dataset.atab); }));
   api.adminStats().then(st => {
     const box = $('#adStats', body); if (!box) return;
     box.innerHTML = [['회원', st.members], ['오늘 접속', st.seen_today], ['동의 대기', st.pending], ['정지', st.suspended], ['열린 신고', st.reports_open], ['편지', st.letters], ['메시지', st.messages], ['단톡방', st.groups]]
@@ -2549,13 +2558,14 @@ async function openAdmin(tab = adminState.tab) {
   try {
     if (tab === 'reports') await drawAdminReports(out);
     else if (tab === 'users') await drawAdminUsers(out);
+    else if (tab === 'blocks') await drawAdminBlocks(out);
     else await drawAdminLog(out);
   } catch (ex) { out.innerHTML = `<p class="err">불러오지 못했어요: ${esc(ex.message || ex)}</p>`; }
 }
 async function adminStatus(u, name, st) {
   const susp = st === 'suspended';
   const note = await ask({ title: susp ? `${name}님을 이용 정지할까요?` : `${name}님의 이용을 허락할까요?`, icon: susp ? 'ban' : 'check', ok: susp ? '정지' : '허락', danger: susp,
-    text: susp ? '· 편지·메시지·단톡방 보내기와 받기가 막혀요\n· 로그인과 내 정보 보기, 탈퇴는 할 수 있어요\n· 언제든 다시 해제할 수 있어요\n메모(사유)를 남겨 주세요. 기록에만 남아요.' : '편지·메시지를 다시 주고받을 수 있어요.',
+    text: susp ? '· 로그인해도 정원을 이용할 수 없어요 (탈퇴만 할 수 있어요)\n· 탈퇴 후 같은 Google 계정으로 다시 가입할 수 없어요\n· 언제든 다시 해제할 수 있어요\n메모(사유)를 남겨 주세요. 기록에만 남아요.' : '다시 로그인해서 편지·메시지를 주고받을 수 있어요.',
     input: { value: '', placeholder: susp ? '예) 스팸 반복 (신고 r1)' : '메모 (선택)' } });
   if (note === null) return false;
   try { await api.adminSetStatus(u, st, note.trim().slice(0, 300)); toast(susp ? `${esc(name)}님을 정지했어요` : `${esc(name)}님의 이용을 허락했어요`, susp ? 'ban' : 'check'); refreshPeople().catch(() => {}); return true; }
@@ -2599,23 +2609,46 @@ async function drawAdminUsers(out) {
     box.innerHTML = list.length ? `<ul class="admin-list">${list.map(u => `<li class="user-item">
       ${avatar({ id: u.id, display_name: u.display_name, avatar_url: u.avatar_url })}
       <div class="ui-main"><b>${esc(u.display_name)}${u.is_admin ? ` <span class="st-badge admin">관리자</span>` : ''}${u.id === S.me.id ? ' <small>(나)</small>' : ''}</b> ${stBadge(u.status)}
-        <small>가입 ${esc(new Date(u.created_at).toLocaleDateString('ko-KR'))} · 최근 접속 ${u.last_seen_at ? esc(ago(u.last_seen_at)) : '없음'}${u.reported ? ` · <b class="rep-n">신고 ${u.reported}건</b>` : ''}</small>
+        <small>가입 ${esc(new Date(u.created_at).toLocaleDateString('ko-KR'))} · 최근 접속 ${u.last_seen_at ? esc(ago(u.last_seen_at)) : '없음'}${u.reported ? ` · <b class="rep-n">신고 ${u.reported}건</b>` : ''}${u.blocks ? ` · <button type="button" class="link-btn underline" data-ublocks="${esc(u.id)}" data-uname="${esc(u.display_name)}">차단 ${u.blocks}건</button>` : ''}</small>
         ${u.status === 'guardian_pending' ? `<small class="guard">법정대리인: ${esc(u.guardian_name || '-')} · ${esc(u.guardian_contact || '-')}${u.guardian_requested_at ? ` · 요청 ${esc(ago(u.guardian_requested_at))}` : ''}</small>` : ''}
         <button type="button" class="link-btn uid" data-copy="${esc(u.id)}" title="ID 복사">${esc(u.id)}</button></div>
       ${u.is_admin || u.id === S.me.id ? '' : u.status === 'active' ? `<button type="button" class="btn ghost sm danger" data-ust="suspended" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">정지</button>`
         : `<button type="button" class="btn sm" data-ust="active" data-uid="${esc(u.id)}" data-uname="${esc(u.display_name)}">${u.status === 'guardian_pending' ? '승인' : '해제'}</button>`}
     </li>`).join('')}</ul>` : '<p class="empty">찾는 회원이 없어요</p>';
     $$('[data-copy]', box).forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy, 'ID를 복사했어요')));
+    $$('[data-ublocks]', box).forEach(b => b.addEventListener('click', () => { adminState.blockUser = { id: b.dataset.ublocks, name: b.dataset.uname }; openAdmin('blocks'); }));
     $$('[data-ust]', box).forEach(b => b.addEventListener('click', async () => { if (await adminStatus(b.dataset.uid, b.dataset.uname, b.dataset.ust)) draw(); }));
   };
   let t = null;
   $('#adQ', out).addEventListener('input', e => { adminState.q = e.target.value; clearTimeout(t); t = setTimeout(() => draw().catch(() => {}), 300); });
   await draw();
 }
+async function drawAdminBlocks(out) {
+  const u = adminState.blockUser;
+  const [list, banned] = await Promise.all([api.adminBlocks(u?.id), u ? [] : api.adminBanned().catch(() => [])]);
+  out.innerHTML = `${u ? `<p class="admin-filter">${esc(u.name)}님과 관련된 차단 <button type="button" class="link-btn underline" id="adAllBlocks">전체 보기</button></p>` : '<p class="note">차단을 풀면 두 사람이 다시 서로 메시지·편지를 보낼 수 있어요. 차단할 때 지워진 팔로우·방명록은 돌아오지 않아요.</p>'}
+    ${list.length ? `<ul class="admin-list blocks">${list.map(b => `<li><span><b>${esc(b.blocker_name)}</b>${b.blocker === S.me.id ? ' <small>(나)</small>' : ''} → <b>${esc(b.blocked_name)}</b>${b.blocked === S.me.id ? ' <small>(나)</small>' : ''}<small class="when">${esc(ago(b.created_at))} 차단</small></span>
+      <button type="button" class="btn ghost sm" data-ub="${esc(b.blocker)}" data-ubd="${esc(b.blocked)}" data-n="${esc(b.blocker_name)} → ${esc(b.blocked_name)}">차단 풀기</button></li>`).join('')}</ul>` : '<p class="empty">차단이 없어요</p>'}
+    ${banned.length ? `<h3 class="admin-sub">${ic('ban', 15)} 재가입이 막힌 계정 <small>(정지 후 탈퇴한 계정)</small></h3><ul class="admin-list">${banned.filter(x => !x.has_profile).map(x => `<li class="user-item"><div class="ui-main"><small>${esc(x.user_id || '-')}</small><small>${esc(ago(x.created_at))}부터</small></div><button type="button" class="btn ghost sm" data-unban="${esc(x.user_id)}">재가입 허용</button></li>`).join('') || '<li class="empty">없음</li>'}</ul>` : ''}`;
+  $('#adAllBlocks', out)?.addEventListener('click', () => { adminState.blockUser = null; drawAdminBlocks(out); });
+  $$('[data-ub]', out).forEach(b => b.addEventListener('click', async () => {
+    if (!(await ask({ title: '차단을 풀까요?', text: `${b.dataset.n}\n차단한 사람에게 따로 알리지 않아요. 기록에는 남아요.`, icon: 'ban', ok: '풀기' }))) return;
+    try {
+      await api.adminUnblock(b.dataset.ub, b.dataset.ubd);
+      // 내가 한 차단이면 내 화면에도 바로 반영
+      if (b.dataset.ub === S.me.id) { S.blocked.delete(b.dataset.ubd); render(); renderSidebar(); }
+      toast('차단을 풀었어요', 'check'); drawAdminBlocks(out);
+    } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }));
+  $$('[data-unban]', out).forEach(b => b.addEventListener('click', async () => {
+    if (!(await ask({ title: '다시 가입할 수 있게 할까요?', text: '이 Google 계정으로 다시 가입할 수 있게 돼요.', icon: 'check', ok: '허용' }))) return;
+    try { await api.adminUnban(b.dataset.unban); toast('재가입을 허용했어요', 'check'); drawAdminBlocks(out); } catch (ex) { toast(esc(ex.message || ex), 'alert'); }
+  }));
+}
 async function drawAdminLog(out) {
   const list = await api.adminLog();
   out.innerHTML = list.length ? `<ul class="admin-list log">${list.map(a => `<li><time>${esc(new Date(a.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</time>
-    <span><b>${esc(ADMIN_ACTIONS[a.action] || a.action)}</b>${a.target_name ? ` · ${esc(a.target_name)}` : ''}${a.note && a.action !== 'delete_message' ? `<small>${esc(a.note)}</small>` : ''}</span><small>${esc(a.admin_name || '')}</small></li>`).join('')}</ul>`
+    <span><b>${esc(ADMIN_ACTIONS[a.action] || a.action)}</b>${a.target_name ? ` · ${esc(a.target_name)}` : ''}${a.action === 'unblock' && a.note ? ` → ${esc(person(a.note).display_name)}` : a.note && a.action !== 'delete_message' ? `<small>${esc(a.note)}</small>` : ''}</span><small>${esc(a.admin_name || '')}</small></li>`).join('')}</ul>`
     : '<p class="empty">아직 기록이 없어요</p>';
 }
 
@@ -3094,7 +3127,7 @@ async function goLive() {
       if (old.id && (old.display_name !== p.display_name || old.avatar_url !== p.avatar_url || (old.bio || null) !== (p.bio || null)) && p.id !== S.me.id) {
         refreshPeople().catch(() => {});
       } else S.people.set(p.id, { ...old, last_seen_at: p.last_seen_at, status: p.status, mood_icon: p.mood_icon, mood_text: p.mood_text, mood_until: p.mood_until });
-      if (p.id === S.me.id) { S.profile = { ...S.profile, ...p }; renderMe(); renderSuspendBanner(); }
+      if (p.id === S.me.id) { if (p.status === 'suspended') return location.reload(); S.profile = { ...S.profile, ...p }; renderMe(); }
       refreshSeen(); refreshMood();
     },
     presence(set) {
@@ -3164,6 +3197,8 @@ async function start() {
   $('#app').hidden = false;
   if (/[?&]code=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
   try {
+    const st = await api.myStatus().catch(() => null);
+    if (st === 'suspended' || st === 'banned') return showLocked(st);
     S.profile = await api.myProfile();
     if (!S.profile) S.profile = await onboarding();
     renderMe();
@@ -3174,7 +3209,6 @@ async function start() {
     const [garden, album] = await Promise.all([api.garden().catch(() => ({})), api.album().catch(() => [])]);
     S.garden = garden || {}; S.album = new Map(album.map(a => [a.letter_id, a]));
     api.multi().then(m => { S.multi = m; refreshFriends(); }).catch(() => {});
-    renderSuspendBanner();
     api.isAdmin().then(a => { S.admin = a; if (a && S.tab === 'settings') render(); }).catch(() => {});
     api.blocks().then(b => { S.blocked = new Set(b.map(x => x.blocked)); if (b.length) { render(); renderSidebar(); } }).catch(() => {});
     reloadSocial();

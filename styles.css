@@ -1100,8 +1100,17 @@ html.dark .hob-pick .chip.on, html.dark .hob-chips .chip { background: var(--lav
 .banner.policy { display: flex; align-items: flex-start; gap: 8px; background: var(--lav); }
 .banner.policy > span { flex: 1; }
 /* ---------- 관리자 ---------- */
-.banner.suspend { display: flex; align-items: flex-start; gap: 8px; background: #ffe0e6; color: #a8304f; }
-.banner.suspend > span { flex: 1; }
+.locked { text-align: center; }
+.locked .big-ic { margin: 4px 0 8px; }
+.locked p { margin: 8px 0; }
+.locked .modal-foot { text-align: left; }
+.admin-filter { font-size: 13px; margin: 0 0 8px; }
+.admin-sub { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 16px 0 8px; }
+.admin-sub small { font-weight: 400; color: var(--ink-faint); }
+.admin-list.blocks li { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.admin-list.blocks li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.admin-list.blocks li small { font-size: 11px; color: var(--ink-faint); }
+.admin-list.blocks li small.when { display: block; }
 .admin-card { border: 1.5px dashed #b9a6f5; }
 .admin-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 12px; }
 .admin-stats div { padding: 8px 6px; border-radius: 12px; background: #f6f4ff; text-align: center; }
@@ -1143,7 +1152,6 @@ html.dark .hob-pick .chip.on, html.dark .hob-chips .chip { background: var(--lav
 .admin-list.log time, .admin-list.log li > small { font-size: 11px; color: var(--ink-faint); white-space: nowrap; }
 .admin-list.log span small { display: block; color: var(--ink-soft); }
 @media (max-width: 420px) { .ev-list li { grid-template-columns: auto 1fr auto; } .ev-list li time { display: none; } }
-html.dark .banner.suspend { background: #4b3050; color: #ffb3c9; }
 html.dark .admin-stats div, html.dark .ri-detail, html.dark .ev-list li { background: var(--surface); }
 html.dark .admin-list > li { background: rgba(255,255,255,.04); }
 html.dark .st-badge.ok { background: #24453d; color: #8fe0bd; }

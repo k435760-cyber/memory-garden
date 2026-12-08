@@ -178,6 +178,11 @@ export async function createSupabaseApi() {
     async readGroup(g) { ok(await sb.rpc('mg_group_read', { p_group: g })); },
     // 관리자 (서버가 관리자인지 확인한다)
     async isAdmin() { return !!ok(await sb.rpc('mg_is_admin')); },
+    async myStatus() { return ok(await sb.rpc('mg_my_status')); },
+    async adminBlocks(u) { return ok(await sb.rpc('mg_admin_blocks', { p_user: u || null })); },
+    async adminUnblock(a, b) { ok(await sb.rpc('mg_admin_unblock', { p_blocker: a, p_blocked: b })); },
+    async adminBanned() { return ok(await sb.rpc('mg_admin_banned')); },
+    async adminUnban(u) { ok(await sb.rpc('mg_admin_unban', { p_user: u })); },
     async adminStats() { return ok(await sb.rpc('mg_admin_stats')); },
     async adminUsers(q) { return ok(await sb.rpc('mg_admin_users', { p_q: q || null })); },
     async adminSetStatus(u, st, note) { ok(await sb.rpc('mg_admin_set_status', { p_user: u, p_status: st, p_note: note || null })); },
@@ -316,6 +321,8 @@ export function createDemoApi() {
   const adminReports = [{ id: 'r1', reporter_id: 'u3', reporter_name: '하린', target_id: 'u2', target_name: '도현', reason: 'spam', detail: '같은 광고 링크를 계속 보내요', status: 'open', created_at: t(90), closed_at: null,
     evidence: [{ id: 'dm-x1', from: 'u2', body: '지금 가입하면 선물 드려요 → 링크', at: t(95), image: null, file: null, group: null }, { id: 'dm-x2', from: 'u3', body: '이거 뭐야?', at: t(94), image: null, file: null, group: null }] }];
   const adminLog = [];
+  const otherBlocks = [{ blocker: 'u2', blocked: 'u4', created_at: t(400) }];
+  const banned = [{ user_id: '3f1c2b9e-0d4a-4c7e-9a51-2b8e6f0c7d13', created_at: t(4000), has_profile: false }];
   const sys = (g, body) => { const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body, created_at: new Date().toISOString() }; gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30); };
   const nameOf = u => people.find(p => p.id === u)?.display_name + '님';
   const groupHooks = {};
@@ -551,11 +558,24 @@ export function createDemoApi() {
     },
     // 관리자 (데모: 미리보기에서는 관리자로 보여 준다)
     async isAdmin() { return true; },
+    // 미리보기: ?suspended=1 로 정지된 계정 화면을 볼 수 있다
+    async myStatus() { return new URLSearchParams(location.search).get('suspended') ? 'suspended' : people[0].status; },
+    async adminBlocks(u) {
+      const all = [...blocks.map(b => ({ blocker: 'me', blocked: b.blocked, created_at: b.created_at })), ...otherBlocks];
+      return wait(all.filter(b => !u || b.blocker === u || b.blocked === u).map(b => ({ ...b, blocker_name: people.find(p => p.id === b.blocker)?.display_name || '탈퇴한 회원', blocked_name: people.find(p => p.id === b.blocked)?.display_name || '탈퇴한 회원' })));
+    },
+    async adminUnblock(a, b) {
+      if (a === 'me') { const i = blocks.findIndex(x => x.blocked === b); if (i < 0) throw new Error('이미 풀린 차단이에요'); blocks.splice(i, 1); }
+      else { const i = otherBlocks.findIndex(x => x.blocker === a && x.blocked === b); if (i < 0) throw new Error('이미 풀린 차단이에요'); otherBlocks.splice(i, 1); }
+      adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: a, target_name: people.find(p => p.id === a)?.display_name, action: 'unblock', note: b, created_at: new Date().toISOString() });
+    },
+    async adminBanned() { return wait(banned.map(x => ({ ...x }))); },
+    async adminUnban(u) { const i = banned.findIndex(x => x.user_id === u); if (i >= 0) banned.splice(i, 1); adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: u, target_name: null, action: 'unban', note: null, created_at: new Date().toISOString() }); },
     async adminStats() { return wait({ members: people.length, active: people.filter(p => p.status === 'active').length, pending: people.filter(p => p.status === 'guardian_pending').length, suspended: people.filter(p => p.status === 'suspended').length, seen_today: people.length, reports_open: adminReports.filter(r => r.status !== 'closed').length, letters: letters.length, messages: msgs.length + gmsgs.length, groups: groups.length }); },
     async adminUsers(q) {
       q = (q || '').trim().toLowerCase();
       return wait(people.filter(p => !q || p.display_name.toLowerCase().includes(q) || p.id === q).map(p => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url, status: p.status, created_at: p.created_at, last_seen_at: p.last_seen_at,
-        reported: adminReports.filter(r => r.target_id === p.id).length, is_admin: p.id === 'me', ...(p.status === 'guardian_pending' ? { guardian_name: '김보호', guardian_contact: '010-0000-0000', guardian_requested_at: t(300) } : {}) })));
+        reported: adminReports.filter(r => r.target_id === p.id).length, is_admin: p.id === 'me', blocks: [...blocks.map(b => ({ blocker: 'me', blocked: b.blocked })), ...otherBlocks].filter(b => b.blocker === p.id || b.blocked === p.id).length, ...(p.status === 'guardian_pending' ? { guardian_name: '김보호', guardian_contact: '010-0000-0000', guardian_requested_at: t(300) } : {}) })));
     },
     async adminSetStatus(u, st, note) {
       if (u === 'me') throw new Error('내 계정은 바꿀 수 없어요');
