@@ -34,10 +34,10 @@ vendor = read('vendor/supabase-2.120.0.js')
 for name, code in [('app', js), ('vendor', vendor)]:
     assert '</script' not in code.lower(), name + ' 에 </script 가 있어 인라인할 수 없음'
 html = read('index.html')
-html = html.replace('<link rel="stylesheet" href="styles.css">', '<style>\n' + read('styles.css') + '\n</style>')
+html = re.sub(r'<link rel="stylesheet" href="styles\.css(\?v=[\w.]+)?">', lambda _: '<style>\n' + read('styles.css') + '\n</style>', html, count=1)
 html = html.replace('<script src="vendor/supabase-2.120.0.js"></script>', '<script>\n' + vendor + '\n</script>')
-html = html.replace('<script type="module" src="app.js"></script>', '<script type="module">\n' + js + '\n</script>')
-assert 'src="app.js"' not in html and 'href="styles.css"' not in html
+html = re.sub(r'<script type="module" src="app\.js(\?v=[\w.]+)?"></script>', lambda _: '<script type="module">\n' + js + '\n</script>', html, count=1)
+assert 'src="app.js' not in html and 'href="styles.css' not in html
 # 단일 파일은 다른 곳에 올려 iframe 안에서 열 수도 있으므로 iframe 막기는 뺀다. 인라인 스크립트 해시를 새로 넣는다
 html = re.sub(r'/\*frame\*/.*?/\*/frame\*/', '', html, count=1, flags=re.S)
 html = CSP_RE.sub(lambda m: m.group(1) + "'self' " + ' '.join(inline_hashes(html)), html, count=1)

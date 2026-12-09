@@ -670,7 +670,7 @@ function openVersion(e) {
       <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 문의하기, 정원 타임랩스와 보안 강화</p>
     </div>
     <ul class="ver-list">
-      <li><span class="c tint-butter">${ic('mail', 16)}</span>문의하기: 옆 메뉴·설정·화면 아래 '문의하기'에서 오류·제안·계정 문의를 운영자에게 메일로 보내기 (앱 정보는 고를 때만 함께)</li>
+      <li><span class="c tint-butter">${ic('mail', 16)}</span>문의하기: 옆 메뉴·설정·화면 아래 '문의하기'에서 오류·제안·계정 문의를 운영자에게 보내고, 답변은 [내 문의]에서 확인 (앱 정보는 고를 때만 함께)</li>
       <li><span class="c tint-pink">${ic('play', 16)}</span>정원 타임랩스: 정원에 핀 마음을 받은 순서대로 다시 피워 보기 (정원의 날씨·꾸미기 버튼 옆 '타임랩스' 버튼)</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 허락한 스크립트·연결만 쓰도록 보안 정책(CSP) 적용, 다른 사이트 안에 넣어 누르게 하는 공격 차단, 오류 문구에서 내부 정보 빼기</li>
       <li><span class="c tint-lav">${ic('check', 16)}</span>고친 문제: 프로필에서 게시물·숏폼을 눌러도 열리지 않거나 창 뒤에 가려지던 문제, 게시물의 작은따옴표(')가 #39 해시태그로 보이던 문제, 가입 화면에서 뒤로 가기를 누르면 빈 화면이 되던 문제, 창을 이어 열거나 불러오는 중에 창을 바꿀 때 뒤 화면이 스크롤되거나 오류가 나고 사진·영상 미리보기 메모리가 남던 문제, 창이나 숏폼을 보는 동안 알림이 뒤에 가려지던 문제, 휴대폰 프로필의 팔로우·대화·편지 버튼 글자가 한 글자씩 줄바꿈되던 문제</li>
@@ -741,52 +741,80 @@ function openVersion(e) {
 function openPrivacy() { openModal(privacyHTML(), { wide: true }); }
 
 /* ---------- 문의하기 ----------
-   서버에 따로 저장하지 않고, 적은 내용을 운영자 메일 주소로 보내는 메일 앱을 열어 준다.
-   메일 앱이 없거나 열리지 않으면(카톡 안 브라우저 등) 내용을 복사해 직접 보낼 수 있다 */
+   로그인한 회원은 앱 안에서 보내 서버에 저장된다(운영자가 관리자 화면 → 문의에서 보고 답한다).
+   로그인 전에는 운영자 메일로 보낼 메일을 채워 열어 주고, 메일 앱이 없으면 내용을 복사한다 */
 const CONTACT_KINDS = [['bug', '오류·버그', 'alert'], ['idea', '기능 제안', 'sparkle'], ['account', '계정·개인정보', 'lock'], ['safety', '신고·안전', 'flag'], ['etc', '기타', 'chat']];
+const INQ_STATUS = { open: ['접수', 'bad'], reviewing: ['확인 중', 'wait'], closed: ['답변 완료', 'ok'] };
+const kindName = k => (CONTACT_KINDS.find(x => x[0] === k) || [k, '기타'])[1];
 const contactDraft = { kind: 'bug', text: '', info: true };
+function contactMeta() {
+  return { app: `${CONFIG.SERVICE_NAME} ${CONFIG.VERSION}`, screen: `${innerWidth}x${innerHeight}${matchMedia('(display-mode: standalone)').matches ? ' (설치한 앱)' : ''}`, browser: navigator.userAgent.slice(0, 300) };
+}
 function contactMail() {
-  const kind = CONTACT_KINDS.find(k => k[0] === contactDraft.kind) || CONTACT_KINDS[0];
   const lines = [contactDraft.text.trim(), ''];
-  if (contactDraft.info) {
-    lines.push('---', `앱: ${CONFIG.SERVICE_NAME} ${CONFIG.VERSION}`, `화면: ${innerWidth}×${innerHeight}${matchMedia('(display-mode: standalone)').matches ? ' (설치한 앱)' : ''}`, `브라우저: ${navigator.userAgent}`);
-    if (S.me?.id) lines.push(`내 ID: ${S.me.id}`);
-  }
-  return { subject: `[${CONFIG.SERVICE_NAME} 문의] ${kind[1]}`, body: lines.join('\n') };
+  if (contactDraft.info) { const m = contactMeta(); lines.push('---', `앱: ${m.app}`, `화면: ${m.screen}`, `브라우저: ${m.browser}`); if (S.me?.id) lines.push(`내 ID: ${S.me.id}`); }
+  return { subject: `[${CONFIG.SERVICE_NAME} 문의] ${kindName(contactDraft.kind)}`, body: lines.join('\n') };
 }
 function openContact() {
   closeDrawer();
+  const inApp = !!(S.started && S.me?.id && api?.inquirySend);
   const body = openModal(`<h2>${ic('mail', 24)} 문의하기</h2>
-    <p class="sub">궁금한 점, 오류, 제안을 운영자에게 메일로 보내요. 답장은 메일로 받아요.</p>
+    <p class="sub">${inApp ? '궁금한 점, 오류, 제안을 운영자에게 보내요. 답변은 여기 [내 문의]에서 볼 수 있어요.' : '궁금한 점, 오류, 제안을 운영자에게 메일로 보내요. 로그인하면 앱 안에서 보내고 답변도 받을 수 있어요.'}</p>
     <div class="field" role="radiogroup" aria-label="문의 종류"><span class="label">어떤 문의인가요?</span>
       <div class="rep-reasons ct-kinds">${CONTACT_KINDS.map(([v, n, i]) => `<label class="rep-opt"><input type="radio" name="ctKind" value="${v}" ${contactDraft.kind === v ? 'checked' : ''}>${ic(i, 15)}<span>${n}</span></label>`).join('')}</div></div>
     <div class="field"><label for="ctText">내용</label>
-      <textarea class="textarea" id="ctText" maxlength="1500" rows="6" placeholder="어떤 화면에서 무엇을 했을 때 어떻게 됐는지 적어 주면 빨리 도와드릴 수 있어요">${esc(contactDraft.text)}</textarea>
+      <textarea class="textarea" id="ctText" maxlength="1500" rows="5" placeholder="어떤 화면에서 무엇을 했을 때 어떻게 됐는지 적어 주면 빨리 도와드릴 수 있어요">${esc(contactDraft.text)}</textarea>
       <small class="ct-count" id="ctCount">${contactDraft.text.length} / 1500</small></div>
-    <label class="rep-block"><input type="checkbox" id="ctInfo" ${contactDraft.info ? 'checked' : ''}><span>앱 버전·화면 크기·브라우저${S.me?.id ? '와 내 ID' : ''}를 함께 보내기<br><small>오류를 찾는 데 필요해요. 끄면 적은 내용만 보내요.</small></span></label>
-    <p class="rep-note">${ic('info', 15)}<span>받는 곳: <b>${esc(CONFIG.CONTACT_EMAIL)}</b> · 메일 앱이 열리지 않으면 [내용 복사] 후 이 주소로 보내 주세요. 신고는 게시물·대화의 ⋮ → 신고하기가 더 빨라요.</span></p>
+    <label class="rep-block"><input type="checkbox" id="ctInfo" ${contactDraft.info ? 'checked' : ''}><span>앱 버전·화면 크기·브라우저 정보 함께 보내기<br><small>오류를 찾는 데 필요해요. 끄면 적은 내용만 보내요.</small></span></label>
+    ${inApp ? '' : `<p class="rep-note">${ic('info', 15)}<span>받는 곳: <b>${esc(CONFIG.CONTACT_EMAIL)}</b> · 메일 앱이 열리지 않으면 [내용 복사] 후 이 주소로 보내 주세요.</span></p>`}
     <p class="err" id="ctErr"></p>
     <div class="modal-foot">
-      <button type="button" class="btn ghost" id="ctCopy">${ic('copy', 15)} 내용 복사</button>
-      <button type="button" class="btn" id="ctSend">${ic('send', 15)} 메일 앱으로 보내기</button>
-    </div>`);
+      ${inApp ? `<button type="button" class="link-btn underline" id="ctMail">메일로 보내기</button>
+        <button type="button" class="btn" id="ctSend">${ic('send', 15)} 보내기</button>`
+      : `<button type="button" class="btn ghost" id="ctCopy">${ic('copy', 15)} 내용 복사</button>
+        <button type="button" class="btn" id="ctMail">${ic('send', 15)} 메일 앱으로 보내기</button>`}
+    </div>
+    ${inApp ? `<div class="ct-mine"><h3>${ic('notebook', 17)} 내 문의</h3><div id="ctMine"><p class="empty">불러오는 중…</p></div></div>` : ''}`);
   const t = $('#ctText', body);
   const sync = () => {
+    if (!t.isConnected) return; // 같은 창을 다른 화면이 다시 쓰면 무시
     contactDraft.text = t.value; contactDraft.info = $('#ctInfo', body).checked;
     contactDraft.kind = $('[name=ctKind]:checked', body)?.value || 'bug';
     $('#ctCount', body).textContent = `${t.value.length} / 1500`; $('#ctErr', body).textContent = '';
   };
   body.addEventListener('input', sync); body.addEventListener('change', sync);
-  const ready = () => { sync(); if (t.value.trim().length < 5) { $('#ctErr', body).textContent = '내용을 조금 더 적어 주세요 (5자 이상)'; t.focus(); return null; } return contactMail(); };
-  $('#ctSend', body).addEventListener('click', () => {
-    const m = ready(); if (!m) return;
+  const ready = () => { sync(); if (t.value.trim().length < 5) { $('#ctErr', body).textContent = '내용을 조금 더 적어 주세요 (5자 이상)'; t.focus(); return false; } return true; };
+  $('#ctMail', body).addEventListener('click', () => {
+    if (!ready()) return; const m = contactMail();
     location.href = `mailto:${CONFIG.CONTACT_EMAIL}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
     toast('메일 앱을 열었어요. 보내기를 누르면 문의가 전달돼요', 'mail');
   });
-  $('#ctCopy', body).addEventListener('click', () => {
-    const m = ready(); if (!m) return;
+  $('#ctCopy', body)?.addEventListener('click', () => {
+    if (!ready()) return; const m = contactMail();
     copyText(`받는 사람: ${CONFIG.CONTACT_EMAIL}\n제목: ${m.subject}\n\n${m.body}`, `복사했어요. ${CONFIG.CONTACT_EMAIL} 로 보내 주세요`);
   });
+  const mine = $('#ctMine', body);
+  const drawMine = async () => {
+    if (!mine) return;
+    let list; try { list = await api.myInquiries(); } catch (ex) { if (mine.isConnected) mine.innerHTML = `<p class="err">불러오지 못했어요: ${esc(errText(ex))}</p>`; return; }
+    if (!mine.isConnected) return;
+    mine.innerHTML = list.length ? `<ul class="ct-list">${list.map(q => { const [st, c] = INQ_STATUS[q.status] || [q.status, '']; return `<li>
+      <div class="ri-head"><b>${esc(kindName(q.kind))}</b><span class="st-badge ${c}">${esc(st)}</span><time>${esc(ago(q.created_at))}</time></div>
+      <p class="ct-body">${esc(q.body)}</p>${q.answer ? `<p class="ct-answer">${ic('chat', 14)}<span><b>운영자 답변</b>${esc(q.answer)}</span></p>` : ''}</li>`; }).join('')}</ul>`
+      : '<p class="empty">아직 보낸 문의가 없어요</p>';
+  };
+  $('#ctSend', body)?.addEventListener('click', async e => {
+    if (!ready()) return;
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      await api.inquirySend(contactDraft.kind, contactDraft.text.trim(), contactDraft.info ? contactMeta() : null);
+      contactDraft.text = ''; t.value = ''; $('#ctCount', body).textContent = '0 / 1500';
+      toast('문의를 보냈어요. 답변은 문의하기 → 내 문의에서 볼 수 있어요', 'check');
+      drawMine();
+    } catch (ex) { if (btn.isConnected) $('#ctErr', body).textContent = '보내지 못했어요: ' + errText(ex); }
+    finally { btn.disabled = false; }
+  });
+  drawMine();
   setTimeout(() => t.focus({ preventScroll: true }), 60);
 }
 $('#versionBtn').textContent = 'version ' + CONFIG.VERSION;
@@ -4127,7 +4155,7 @@ async function openAdmin(tab = adminState.tab) {
   adminState.tab = tab;
   const body = openModal(`<h2>${ic('lock', 22, '#7b74d6')} 관리자</h2>
     <div class="admin-stats" id="adStats"></div>
-    <div class="seg admin-tabs">${[['reports', '신고'], ['users', '회원'], ['blocks', '차단'], ['log', '기록']].map(([k, n]) => `<button type="button" data-atab="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
+    <div class="seg admin-tabs">${[['reports', '신고'], ['inquiries', '문의'], ['users', '회원'], ['blocks', '차단'], ['log', '기록']].map(([k, n]) => `<button type="button" data-atab="${k}" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
     <div id="adBody"><p class="empty">불러오는 중…</p></div>`, { wide: true });
   $$('[data-atab]', body).forEach(b => b.addEventListener('click', () => { if (b.dataset.atab === 'blocks') adminState.blockUser = null; openAdmin(b.dataset.atab); }));
   api.adminStats().then(st => {
@@ -4138,6 +4166,7 @@ async function openAdmin(tab = adminState.tab) {
   const out = $('#adBody', body);
   try {
     if (tab === 'reports') await drawAdminReports(out);
+    else if (tab === 'inquiries') await drawAdminInquiries(out);
     else if (tab === 'users') await drawAdminUsers(out);
     else if (tab === 'blocks') await drawAdminBlocks(out);
     else await drawAdminLog(out);
@@ -4179,6 +4208,26 @@ async function drawAdminReports(out) {
   $$('[data-delmsg]', out).forEach(b => b.addEventListener('click', async () => {
     if (!(await ask({ title: '이 메시지를 지울까요?', text: '대화한 사람들 화면에서도 사라져요. 신고의 대화 사본은 남아요.', icon: 'trash', ok: '지우기', danger: true }))) return;
     try { await api.adminDeleteMessage(b.dataset.delmsg); b.closest('li').classList.add('gone'); b.outerHTML = '<small>지움</small>'; toast('메시지를 지웠어요', 'trash'); }
+    catch (ex) { toast(esc(errText(ex)), 'alert'); }
+  }));
+}
+async function drawAdminInquiries(out) {
+  const list = await api.adminInquiries(adminState.all);
+  if (!out.isConnected) return;
+  out.innerHTML = `<label class="check admin-all"><input type="checkbox" id="adAll" ${adminState.all ? 'checked' : ''}> 답변 완료된 문의도 보기</label>
+    ${list.length ? `<ul class="admin-list">${list.map(q => { const [st, c] = INQ_STATUS[q.status] || [q.status, '']; const m = q.meta || {}; return `<li class="rep-item ${esc(q.status)}">
+      <div class="ri-head"><b>${esc(kindName(q.kind))}</b><span class="st-badge ${c}">${esc(st)}</span><time>${esc(ago(q.created_at))}</time></div>
+      <p class="ri-who"><b>${esc(q.user_name || '탈퇴한 회원')}</b> ${q.user_status ? stBadge(q.user_status) : ''}${q.user_id ? ` <button type="button" class="link-btn uid" data-copy="${esc(q.user_id)}" title="ID 복사">${esc(q.user_id)}</button>` : ''}</p>
+      <p class="ri-detail">${esc(q.body)}</p>
+      ${m.app || m.screen || m.browser ? `<details><summary>앱 정보</summary><p class="ct-meta">${esc([m.app, m.screen, m.browser].filter(Boolean).join(' · '))}</p></details>` : ''}
+      <textarea class="textarea ct-ans" data-ans="${esc(q.id)}" maxlength="1000" rows="2" placeholder="답변 (회원의 문의하기 → 내 문의에 보여요)">${esc(q.answer || '')}</textarea>
+      <div class="ri-acts"><div class="seg">${REPORT_STATUS.map(([k]) => `<button type="button" data-qst="${k}" data-qid="${esc(q.id)}" class="${q.status === k ? 'on' : ''}">${INQ_STATUS[k][0]}</button>`).join('')}</div></div>
+    </li>`; }).join('')}</ul>` : `<p class="empty">${adminState.all ? '문의가 없어요' : '답할 문의가 없어요'}</p>`}`;
+  $('#adAll', out).addEventListener('change', e => { adminState.all = e.target.checked; drawAdminInquiries(out); });
+  $$('[data-copy]', out).forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy, 'ID를 복사했어요')));
+  $$('[data-qst]', out).forEach(b => b.addEventListener('click', async () => {
+    const ans = $(`[data-ans="${CSS.escape(b.dataset.qid)}"]`, out)?.value || '';
+    try { await api.adminInquirySet(b.dataset.qid, b.dataset.qst, ans); toast(b.dataset.qst === 'closed' ? '답변 완료로 바꿨어요' : '상태를 바꿨어요', 'check'); drawAdminInquiries(out); }
     catch (ex) { toast(esc(errText(ex)), 'alert'); }
   }));
 }

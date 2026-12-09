@@ -109,6 +109,9 @@ export async function createSupabaseApi() {
     async coupleRespond(id, accept) { ok(await sb.rpc('mg_couple_respond', { p_id: id, p_accept: accept })); },
     async coupleEnd(id) { ok(await sb.rpc('mg_couple_end', { p_id: id })); },
     async report(target, reason, detail) { ok(await sb.rpc('mg_report', { p_target: target, p_reason: reason, p_detail: detail || '' })); },
+    // 문의하기
+    async inquirySend(kind, body, meta) { return ok(await sb.rpc('mg_inquiry_send', { p_kind: kind, p_body: body, p_meta: meta || null })); },
+    async myInquiries() { return ok(await sb.rpc('mg_my_inquiries')) || []; },
     // 차단: 내가 차단한 목록만 보인다 (상대는 차단당한 사실을 알 수 없음)
     async blocks() { return ok(await sb.from('mg_blocks').select('blocked,created_at').order('created_at', { ascending: false })); },
     async block(target) { ok(await sb.rpc('mg_block', { p_target: target })); },
@@ -267,6 +270,8 @@ export async function createSupabaseApi() {
     async adminSetStatus(u, st, note) { ok(await sb.rpc('mg_admin_set_status', { p_user: u, p_status: st, p_note: note || null })); },
     async adminReports(all) { return ok(await sb.rpc('mg_admin_reports', { p_all: !!all })); },
     async adminReportSet(i, st) { ok(await sb.rpc('mg_admin_report_set', { p_id: i, p_status: st })); },
+    async adminInquiries(all) { return ok(await sb.rpc('mg_admin_inquiries', { p_all: !!all })) || []; },
+    async adminInquirySet(i, st, answer) { ok(await sb.rpc('mg_admin_inquiry_set', { p_id: i, p_status: st, p_answer: answer || null })); },
     async adminDeleteMessage(i) { return ok(await sb.rpc('mg_admin_delete_message', { p_id: i })); },
     async adminLog() { return ok(await sb.rpc('mg_admin_log')); },
     // 방장
@@ -410,6 +415,7 @@ export function createDemoApi() {
     { id: 'gm7', group_id: 'g1', sender_id: 'me', kind: 'bot', body: '모임까지 23일 남았어요! 회비는 31일 전까지 보내 주세요', created_at: t(8) },
   ];
   let bots = [{ id: 'b1', group_id: 'g1', body: '모임까지 얼마 안 남았어요! 회비는 31일 전까지 보내 주세요', next_at: new Date(new Date().setHours(9, 0, 0, 0) + 864e5).toISOString(), repeat: 'daily' }];
+  const inquiries = [{ id: 'q1', user_id: 'u2', user_name: '도현', user_status: 'active', kind: 'idea', body: '정원 타임랩스를 친구 정원에서도 볼 수 있으면 좋겠어요!', meta: { app: 'Memory Garden 1.3.1' }, status: 'open', answer: null, created_at: new Date(Date.now() - 3 * 3600e3).toISOString(), closed_at: null }];
   const adminReports = [{ id: 'r1', reporter_id: 'u3', reporter_name: '하린', target_id: 'u2', target_name: '도현', reason: 'spam', detail: '같은 광고 링크를 계속 보내요', status: 'open', created_at: t(90), closed_at: null,
     evidence: [{ id: 'dm-x1', from: 'u2', body: '지금 가입하면 선물 드려요 → 링크', at: t(95), image: null, file: null, group: null }, { id: 'dm-x2', from: 'u3', body: '이거 뭐야?', at: t(94), image: null, file: null, group: null }] }];
   const adminLog = [];
@@ -582,6 +588,11 @@ export function createDemoApi() {
     },
     async coupleEnd(cid) { couples = couples.filter(x => !(x.id === cid && [x.a, x.b].includes('me'))); return wait(null, 200); },
     async report(target, reason, detail) { reports.push({ target, reason, detail, at: Date.now() }); return wait(null, 300); },
+    async inquirySend(kind, body, meta) {
+      const row = { id: 'q' + Date.now(), user_id: 'me', user_name: '나', user_status: 'active', kind, body, meta, status: 'open', answer: null, created_at: new Date().toISOString(), closed_at: null };
+      inquiries.unshift(row); return wait(row.id, 300);
+    },
+    async myInquiries() { return wait(inquiries.filter(q => q.user_id === 'me').map(q => ({ ...q })), 200); },
     async blocks() { return wait(blocks.map(b => ({ ...b }))); },
     async block(target) {
       if (!blocks.some(b => b.blocked === target)) blocks.unshift({ blocked: target, created_at: new Date().toISOString() });
@@ -846,6 +857,8 @@ export function createDemoApi() {
       adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: u, target_name: p.display_name, action: st === 'suspended' ? 'suspend' : old === 'guardian_pending' ? 'approve_guardian' : 'restore', note: note || null, created_at: new Date().toISOString() });
     },
     async adminReports(all) { return wait(adminReports.filter(r => all || r.status !== 'closed').map(r => ({ ...r, target_status: people.find(p => p.id === r.target_id)?.status }))); },
+    async adminInquiries(all) { return wait(inquiries.filter(q => all || q.status !== 'closed').map(q => ({ ...q })), 200); },
+    async adminInquirySet(i, st, answer) { const q = inquiries.find(x => x.id === i); if (!q) throw new Error('문의를 찾을 수 없어요'); q.status = st; if (answer && answer.trim()) q.answer = answer.trim().slice(0, 1000); q.closed_at = st === 'closed' ? new Date().toISOString() : null; return wait(null, 200); },
     async adminReportSet(i, st) { const r = adminReports.find(x => x.id === i); r.status = st; r.closed_at = st === 'closed' ? new Date().toISOString() : null; adminLog.unshift({ id: 'al' + id++, admin_name: '눈사람 하나', target_id: i, target_name: null, action: 'report_' + st, note: null, created_at: new Date().toISOString() }); },
     async adminDeleteMessage(i) {
       adminReports.forEach(r => { r.evidence = r.evidence.map(e => e.id === i ? { ...e, deleted: true } : e); });
