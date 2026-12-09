@@ -670,6 +670,7 @@ function openVersion(e) {
       <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 문의하기, 정원 타임랩스와 보안 강화</p>
     </div>
     <ul class="ver-list">
+      <li><span class="c tint-butter">${ic('snow', 16)}</span>로딩 화면: 처음 열 때 정원을 다 불러올 때까지 눈송이 로딩 표시를 보여 주고, 빈 화면이나 로그인 화면이 잠깐 비치지 않게 했어요</li>
       <li><span class="c tint-butter">${ic('mail', 16)}</span>문의하기: 옆 메뉴·설정·화면 아래 '문의하기'에서 오류·제안·계정 문의를 운영자에게 보내고, 답변은 [내 문의]에서 확인 (앱 정보는 고를 때만 함께)</li>
       <li><span class="c tint-pink">${ic('play', 16)}</span>정원 타임랩스: 정원에 핀 마음을 받은 순서대로 다시 피워 보기 (정원의 날씨·꾸미기 버튼 옆 '타임랩스' 버튼)</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 허락한 스크립트·연결만 쓰도록 보안 정책(CSP) 적용, 다른 사이트 안에 넣어 누르게 하는 공격 차단, 오류 문구에서 내부 정보 빼기</li>
@@ -1012,6 +1013,7 @@ function renderMe() {
 }
 // 이용 정지: 로그인해도 아무것도 쓸 수 없게 잠근다 (서버도 정지 계정의 읽기·쓰기를 모두 막음)
 function showLocked(st) {
+  S.locked = true; bootDone();
   $('#app').hidden = true; $('#landing').hidden = true;
   const banned = st === 'banned';
   const body = openModal(`<div class="locked">
@@ -4964,7 +4966,7 @@ async function start() {
   if (S.started) return;
   S.started = true;
   $('#landing').hidden = true;
-  $('#app').hidden = false;
+  bootMsg('정원을 꾸미고 있어요');
   if (/[?&]code=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
   try {
     const st = await api.myStatus().catch(() => null);
@@ -5012,6 +5014,7 @@ async function start() {
     setInterval(refreshSky, 15 * 60 * 1000);
     let lastPhase = phaseOf(S.settings);
     setInterval(() => { const ph = phaseOf(S.settings); if (ph !== lastPhase && S.tab === 'garden' && !S.editing) { lastPhase = ph; renderGarden(); } }, 60 * 1000);
+    $('#app').hidden = false; bootDone();
     setTab(location.hash.slice(1) || 'garden', false);
     renderSidebar();
     { const u = new URL(location.href), pid = u.searchParams.get('post');
@@ -5025,6 +5028,7 @@ async function start() {
     if (unread) setTimeout(() => toast(`읽지 않은 편지가 <b>${unread}통</b> 있어요`, 'mail', () => setTab('mailbox')), 600);
   } catch (e) {
     console.error(e);
+    if (!S.locked) { $('#app').hidden = false; bootDone(); }
     toast('정원을 불러오지 못했어요. 잠시 후 새로고침해 주세요.<br><small>' + esc(errText(e)) + '</small>', 'alert');
   }
 }
@@ -5055,7 +5059,15 @@ document.addEventListener('visibilitychange', async () => {
   } catch { /* 다음 기회에 */ }
 });
 
+/* 처음 여는 동안 보여 주는 로딩 화면 */
+function bootMsg(t) { const m = $('#bootMsg'); if (m) m.textContent = t; }
+function bootDone() {
+  const b = $('#boot'); if (!b || b.hidden) return;
+  clearTimeout(bootDone.slow); b.hidden = true;
+}
 async function init() {
+  $('#bootReload')?.addEventListener('click', () => location.reload());
+  bootDone.slow = setTimeout(() => { const s = $('#bootSlow'); if (s && !$('#boot').hidden) s.hidden = false; }, 10000);
   applyLayout(); applyTheme();
   ensureSW();
   snow(); applyPerf();
@@ -5077,7 +5089,7 @@ async function init() {
   const nyT = +new URLSearchParams(location.search).get('ny');
   if (demo && nyT > 0) S.nyTest = Date.now() + nyT * 1000;
   try { api = demo ? createDemoApi() : await createSupabaseApi(); }
-  catch (e) { $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(errText(e)), 'alert'); return; }
+  catch (e) { bootDone(); $('#landing').hidden = false; toast('서버에 연결하지 못했어요: ' + esc(errText(e)), 'alert'); return; }
   S.me = await api.session();
   api.onAuth(u => {
     if (u && !S.started) { S.me = u; start(); }
@@ -5085,6 +5097,7 @@ async function init() {
   });
   if (S.me) start();
   else {
+    bootDone();
     $('#landing').hidden = false;
     const gb = $('#googleBtn');
     gb.addEventListener('click', async () => {
