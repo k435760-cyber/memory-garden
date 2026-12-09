@@ -667,9 +667,10 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 정원 타임랩스와 보안 강화</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 문의하기, 정원 타임랩스와 보안 강화</p>
     </div>
     <ul class="ver-list">
+      <li><span class="c tint-butter">${ic('mail', 16)}</span>문의하기: 옆 메뉴·설정·화면 아래 '문의하기'에서 오류·제안·계정 문의를 운영자에게 메일로 보내기 (앱 정보는 고를 때만 함께)</li>
       <li><span class="c tint-pink">${ic('play', 16)}</span>정원 타임랩스: 정원에 핀 마음을 받은 순서대로 다시 피워 보기 (정원의 날씨·꾸미기 버튼 옆 '타임랩스' 버튼)</li>
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 허락한 스크립트·연결만 쓰도록 보안 정책(CSP) 적용, 다른 사이트 안에 넣어 누르게 하는 공격 차단, 오류 문구에서 내부 정보 빼기</li>
       <li><span class="c tint-lav">${ic('check', 16)}</span>고친 문제: 프로필에서 게시물·숏폼을 눌러도 열리지 않거나 창 뒤에 가려지던 문제, 게시물의 작은따옴표(')가 #39 해시태그로 보이던 문제, 가입 화면에서 뒤로 가기를 누르면 빈 화면이 되던 문제, 창을 이어 열거나 불러오는 중에 창을 바꿀 때 뒤 화면이 스크롤되거나 오류가 나고 사진·영상 미리보기 메모리가 남던 문제, 창이나 숏폼을 보는 동안 알림이 뒤에 가려지던 문제, 휴대폰 프로필의 팔로우·대화·편지 버튼 글자가 한 글자씩 줄바꿈되던 문제</li>
@@ -738,9 +739,60 @@ function openVersion(e) {
   });
 }
 function openPrivacy() { openModal(privacyHTML(), { wide: true }); }
+
+/* ---------- 문의하기 ----------
+   서버에 따로 저장하지 않고, 적은 내용을 운영자 메일 주소로 보내는 메일 앱을 열어 준다.
+   메일 앱이 없거나 열리지 않으면(카톡 안 브라우저 등) 내용을 복사해 직접 보낼 수 있다 */
+const CONTACT_KINDS = [['bug', '오류·버그', 'alert'], ['idea', '기능 제안', 'sparkle'], ['account', '계정·개인정보', 'lock'], ['safety', '신고·안전', 'flag'], ['etc', '기타', 'chat']];
+const contactDraft = { kind: 'bug', text: '', info: true };
+function contactMail() {
+  const kind = CONTACT_KINDS.find(k => k[0] === contactDraft.kind) || CONTACT_KINDS[0];
+  const lines = [contactDraft.text.trim(), ''];
+  if (contactDraft.info) {
+    lines.push('---', `앱: ${CONFIG.SERVICE_NAME} ${CONFIG.VERSION}`, `화면: ${innerWidth}×${innerHeight}${matchMedia('(display-mode: standalone)').matches ? ' (설치한 앱)' : ''}`, `브라우저: ${navigator.userAgent}`);
+    if (S.me?.id) lines.push(`내 ID: ${S.me.id}`);
+  }
+  return { subject: `[${CONFIG.SERVICE_NAME} 문의] ${kind[1]}`, body: lines.join('\n') };
+}
+function openContact() {
+  closeDrawer();
+  const body = openModal(`<h2>${ic('mail', 24)} 문의하기</h2>
+    <p class="sub">궁금한 점, 오류, 제안을 운영자에게 메일로 보내요. 답장은 메일로 받아요.</p>
+    <div class="field" role="radiogroup" aria-label="문의 종류"><span class="label">어떤 문의인가요?</span>
+      <div class="rep-reasons ct-kinds">${CONTACT_KINDS.map(([v, n, i]) => `<label class="rep-opt"><input type="radio" name="ctKind" value="${v}" ${contactDraft.kind === v ? 'checked' : ''}>${ic(i, 15)}<span>${n}</span></label>`).join('')}</div></div>
+    <div class="field"><label for="ctText">내용</label>
+      <textarea class="textarea" id="ctText" maxlength="1500" rows="6" placeholder="어떤 화면에서 무엇을 했을 때 어떻게 됐는지 적어 주면 빨리 도와드릴 수 있어요">${esc(contactDraft.text)}</textarea>
+      <small class="ct-count" id="ctCount">${contactDraft.text.length} / 1500</small></div>
+    <label class="rep-block"><input type="checkbox" id="ctInfo" ${contactDraft.info ? 'checked' : ''}><span>앱 버전·화면 크기·브라우저${S.me?.id ? '와 내 ID' : ''}를 함께 보내기<br><small>오류를 찾는 데 필요해요. 끄면 적은 내용만 보내요.</small></span></label>
+    <p class="rep-note">${ic('info', 15)}<span>받는 곳: <b>${esc(CONFIG.CONTACT_EMAIL)}</b> · 메일 앱이 열리지 않으면 [내용 복사] 후 이 주소로 보내 주세요. 신고는 게시물·대화의 ⋮ → 신고하기가 더 빨라요.</span></p>
+    <p class="err" id="ctErr"></p>
+    <div class="modal-foot">
+      <button type="button" class="btn ghost" id="ctCopy">${ic('copy', 15)} 내용 복사</button>
+      <button type="button" class="btn" id="ctSend">${ic('send', 15)} 메일 앱으로 보내기</button>
+    </div>`);
+  const t = $('#ctText', body);
+  const sync = () => {
+    contactDraft.text = t.value; contactDraft.info = $('#ctInfo', body).checked;
+    contactDraft.kind = $('[name=ctKind]:checked', body)?.value || 'bug';
+    $('#ctCount', body).textContent = `${t.value.length} / 1500`; $('#ctErr', body).textContent = '';
+  };
+  body.addEventListener('input', sync); body.addEventListener('change', sync);
+  const ready = () => { sync(); if (t.value.trim().length < 5) { $('#ctErr', body).textContent = '내용을 조금 더 적어 주세요 (5자 이상)'; t.focus(); return null; } return contactMail(); };
+  $('#ctSend', body).addEventListener('click', () => {
+    const m = ready(); if (!m) return;
+    location.href = `mailto:${CONFIG.CONTACT_EMAIL}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+    toast('메일 앱을 열었어요. 보내기를 누르면 문의가 전달돼요', 'mail');
+  });
+  $('#ctCopy', body).addEventListener('click', () => {
+    const m = ready(); if (!m) return;
+    copyText(`받는 사람: ${CONFIG.CONTACT_EMAIL}\n제목: ${m.subject}\n\n${m.body}`, `복사했어요. ${CONFIG.CONTACT_EMAIL} 로 보내 주세요`);
+  });
+  setTimeout(() => t.focus({ preventScroll: true }), 60);
+}
 $('#versionBtn').textContent = 'version ' + CONFIG.VERSION;
 $('#versionBtn').addEventListener('click', openVersion);
 $('#privacyBtn').addEventListener('click', openPrivacy);
+$('#contactBtn').addEventListener('click', openContact);
 
 /* ================= 가입(온보딩) ================= */
 function onboarding() {
@@ -882,10 +934,12 @@ function renderSidebar() {
       return m ? `<button type="button" class="sb-mood on" id="sbMood" title="상태 메시지 바꾸기"><span class="sbm-ic">${ic(m.mood_icon || 'smile', 14)}</span><span class="sbm-txt">${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span><span class="sbm-pen">${ic('pen', 13)}</span></button>`
         : `<button type="button" class="sb-mood" id="sbMood"><span class="sbm-ic">${ic('smile', 14)}</span><span class="sbm-txt">상태 메시지 남기기</span></button>`; })()}
     <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
+    <button type="button" class="sb-contact" id="sbContact">${ic('mail', 17)}<span>문의하기</span></button>
     ${countdownMini()}`;
   $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
   $('.sb-me', sb).addEventListener('click', () => { closeDrawer(); openMe(); });
   $('#sbMood', sb).addEventListener('click', () => { closeDrawer(); openMood(); });
+  $('#sbContact', sb).addEventListener('click', openContact);
   renderBadges();
 }
 function openDrawer() {
@@ -1265,7 +1319,7 @@ function renderSettings() {
           <button type="button" class="btn ghost sm danger" id="sLeave">회원 탈퇴</button>
         </div><p class="err" id="sErr"></p></div>
       <div class="card set-card"><h3>${ic('info', 18)} 정보</h3>
-        <div class="set-acts"><button type="button" class="btn ghost sm" id="sVer">version ${esc(CONFIG.VERSION)}</button><button type="button" class="btn ghost sm" id="sPriv">${ic('lock', 15)} 개인정보 처리방침</button></div>
+        <div class="set-acts"><button type="button" class="btn ghost sm" id="sVer">version ${esc(CONFIG.VERSION)}</button><button type="button" class="btn ghost sm" id="sPriv">${ic('lock', 15)} 개인정보 처리방침</button><button type="button" class="btn ghost sm" id="sContact">${ic('mail', 15)} 문의하기</button></div>
         <p class="note">화면·정원 설정은 이 기기에만 저장돼요.</p>
         <p class="note">문의: ${esc(CONFIG.CONTACT_EMAIL)}</p></div>
     </div>`;
@@ -1279,6 +1333,7 @@ function renderSettings() {
   $('#sLeave', el).addEventListener('click', () => leaveNow($('#sErr', el)));
   $('#sVer', el).addEventListener('click', openVersion);
   $('#sPriv', el).addEventListener('click', openPrivacy);
+  $('#sContact', el).addEventListener('click', openContact);
 }
 // 로그아웃: 이 기기에 남은 내 기록(숨긴 추천 친구)도 지운다. 같은 기기를 다른 사람이 써도 보이지 않게
 async function signOutNow() { try { localStorage.removeItem('mg-rec-hide'); } catch { /* 저장소 없음 */ } await api.signOut(); location.href = location.pathname; }

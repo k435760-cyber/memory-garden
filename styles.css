@@ -952,6 +952,12 @@ html.nav-side .me-btn { margin-left: auto; }
 .sb-nav button span { flex: 1; }
 .sb-nav button:hover { background: var(--ice); }
 .sb-nav button.on { background: linear-gradient(135deg, var(--lav), var(--pink)); color: var(--ink); font-weight: 700; }
+.sb-contact { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 6px; border: 0; border-top: 1px dashed var(--line); background: none; padding: 10px 12px 8px; color: var(--ink-faint); font-family: var(--hand); font-size: 18px; text-align: left; border-radius: 0 0 14px 14px; }
+.sb-contact:hover { background: var(--ice); color: var(--ink-soft); }
+.ct-kinds .rep-opt { gap: 6px; }
+.ct-kinds .rep-opt .si, .ct-kinds .rep-opt svg { flex: none; color: #7b74d6; }
+.ct-count { display: block; text-align: right; color: var(--ink-faint); font-size: 12px; margin-top: 4px; }
+html.dark .sb-contact:hover { background: var(--surface); }
 .sb-nav button.on .si { color: #7b74d6; }
 .sb-nav .dot { position: static; margin: 0; }
 .sb-count { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border-radius: 16px; background: linear-gradient(135deg, #e6defd, #ffe3ee); color: #5b5fb3; }
