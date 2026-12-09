@@ -673,6 +673,7 @@ function openVersion(e) {
     <ul class="ver-list">
       <li><span class="c tint-sky">${ic('meet', 16)}</span>회의: 대화방 위 '회의' 버튼으로 시작. 영상·음성 통화(최대 6명), 안건 체크, 투표(2~6개 선택지), 함께 쓰는 회의록. 카메라·마이크는 참여할 때만 허락을 물어요</li>
       <li><span class="c tint-lav">${ic('menu', 16)}</span>옆 메뉴 간단히: 자주 쓰는 다섯 곳만 크게, 글쓰기·앨범·방명록은 아래 작은 칸으로, 설정·문의하기는 맨 아래로</li>
+      <li><span class="c tint-pink">${ic('sparkle', 16)}</span>버튼·선택된 메뉴의 보라→분홍 그라데이션을 더 은은하게</li>
       <li><span class="c tint-mint">${ic('check', 16)}</span>고친 문제: 좁은 화면에서 대화방 위 버튼이 넘치던 문제, 옆 메뉴를 연 채로 뜬 알림이 메뉴 뒤에 가려지던 문제</li>
     </ul>
     <details class="ver-old"><summary>version 1.3.3 · 문의하기, 정원 타임랩스와 보안 강화</summary>
