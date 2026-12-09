@@ -8,6 +8,7 @@ import { FLOWERS, FLOWER_KEYS } from './flowers.js';
 import { createInkPad, drawInk } from './ink.js';
 import { CITIES, WX_NAMES, PHASE_NAMES, loadSettings, saveSettings, phaseOf, seasonOf, SEASON_NAMES, currentWeather, startSkyFx } from './weather.js';
 import { WD, ymd, fromYmd, addDays, fmtTime, fmtDay, dLabel, parseKoEvent, holidayOf } from './calendar.js';
+import { setupMeetings } from './meeting.js';
 
 /* ================= 상수 ================= */
 const GIFTS = {
@@ -667,8 +668,14 @@ function openVersion(e) {
     <div class="ver-hero">
       <button class="ver-badge" type="button" id="verBadge" aria-label="눈송이 만들기"><span>v${esc(CONFIG.VERSION)}</span></button>
       <h2 style="margin-top:12px">Memory Garden ${esc(CONFIG.VERSION)}</h2>
-      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 문의하기, 정원 타임랩스와 보안 강화</p>
+      <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 회의와 간단해진 옆 메뉴</p>
     </div>
+    <ul class="ver-list">
+      <li><span class="c tint-sky">${ic('meet', 16)}</span>회의: 대화방 위 '회의' 버튼으로 시작. 영상·음성 통화(최대 6명), 안건 체크, 투표(2~6개 선택지), 함께 쓰는 회의록. 카메라·마이크는 참여할 때만 허락을 물어요</li>
+      <li><span class="c tint-lav">${ic('menu', 16)}</span>옆 메뉴 간단히: 자주 쓰는 다섯 곳만 크게, 글쓰기·앨범·방명록은 아래 작은 칸으로, 설정·문의하기는 맨 아래로</li>
+      <li><span class="c tint-mint">${ic('check', 16)}</span>고친 문제: 좁은 화면에서 대화방 위 버튼이 넘치던 문제, 옆 메뉴를 연 채로 뜬 알림이 메뉴 뒤에 가려지던 문제</li>
+    </ul>
+    <details class="ver-old"><summary>version 1.3.3 · 문의하기, 정원 타임랩스와 보안 강화</summary>
     <ul class="ver-list">
       <li><span class="c tint-butter">${ic('snow', 16)}</span>로딩 화면: 처음 열 때 정원을 다 불러올 때까지 눈송이 로딩 표시를 보여 주고, 빈 화면이나 로그인 화면이 잠깐 비치지 않게 했어요</li>
       <li><span class="c tint-butter">${ic('mail', 16)}</span>문의하기: 옆 메뉴·설정·화면 아래 '문의하기'에서 오류·제안·계정 문의를 운영자에게 보내고, 답변은 [내 문의]에서 확인 (앱 정보는 고를 때만 함께)</li>
@@ -676,7 +683,7 @@ function openVersion(e) {
       <li><span class="c tint-mint">${ic('lock', 16)}</span>보안 강화: 허락한 스크립트·연결만 쓰도록 보안 정책(CSP) 적용, 다른 사이트 안에 넣어 누르게 하는 공격 차단, 오류 문구에서 내부 정보 빼기</li>
       <li><span class="c tint-lav">${ic('check', 16)}</span>고친 문제: 프로필에서 게시물·숏폼을 눌러도 열리지 않거나 창 뒤에 가려지던 문제, 게시물의 작은따옴표(')가 #39 해시태그로 보이던 문제, 가입 화면에서 뒤로 가기를 누르면 빈 화면이 되던 문제, 창을 이어 열거나 불러오는 중에 창을 바꿀 때 뒤 화면이 스크롤되거나 오류가 나고 사진·영상 미리보기 메모리가 남던 문제, 창이나 숏폼을 보는 동안 알림이 뒤에 가려지던 문제, 휴대폰 프로필의 팔로우·대화·편지 버튼 글자가 한 글자씩 줄바꿈되던 문제</li>
       <li><span class="c tint-sky">${ic('calendar', 16)}</span>그동안 더해진 것: 피드(사진 게시물·숏폼)와 알림, 캘린더와 일정 알림, 대화방 /일정추가, 짝사랑, 절전 모드, 휴대폰 뒤로 가기, iPhone 화면 다듬기</li>
-    </ul>
+    </ul></details>
     <details class="ver-old"><summary>version 1.2.2 · 안전 업데이트</summary>
     <ul class="ver-list">
       <li><span class="c tint-lav">${ic('ban', 16)}</span>차단: 대화방 오른쪽 위 버튼이나 신고할 때 함께. 서로 메시지·편지·선물·눈뭉치를 보낼 수 없고 목록에서 숨겨져요. 설정에서 해제</li>
@@ -908,6 +915,7 @@ function backOnce() {
   // 창은 숏폼 위에 뜨므로(숏폼 → 댓글) 창을 먼저 닫는다
   if (modal.open) { if (modal.dataset.locked) return false; modal.close(); return true; }
   if ($('#shortsView')) { closeShorts(true); return true; }
+  if (MEET.open) { MEET.close(); return true; }
   if (document.documentElement.classList.contains('sb-open')) { closeDrawer(); return true; }
   const ny = $('#nyOverlay'); if (ny && !ny.hidden && ny.classList.contains('hny')) { ny.hidden = true; return true; }
   if (S.tab === 'garden' && S.editing) { S.editing = null; renderGarden(); return true; }
@@ -957,16 +965,24 @@ function renderSidebar() {
   if (!sb || !S.started || !S.me) return;
   const me = S.profile || { id: S.me.id, display_name: '나' };
   const mine = myCouple();
+  const m = moodOf(S.profile);
+  const navBtn = k => { const [, n, i] = NAV.find(x => x[0] === k); return `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`; };
+  // 자주 쓰는 다섯 개만 크게, 나머지는 작은 칸으로, 설정·문의는 맨 아래 한 줄로
   sb.innerHTML = `
-    <div class="sb-me">${avatar(me)}<div><b>${esc(me.display_name)}</b><small>${mine ? `${ic('heart', 12, '#f0739a')} ${esc(person(partnerOf(mine)).display_name)}님과 커플` : esc(me.bio || '나의 겨울 정원')}</small></div></div>
-    ${(() => { const m = moodOf(S.profile);
-      return m ? `<button type="button" class="sb-mood on" id="sbMood" title="상태 메시지 바꾸기"><span class="sbm-ic">${ic(m.mood_icon || 'smile', 14)}</span><span class="sbm-txt">${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span><span class="sbm-pen">${ic('pen', 13)}</span></button>`
-        : `<button type="button" class="sb-mood" id="sbMood"><span class="sbm-ic">${ic('smile', 14)}</span><span class="sbm-txt">상태 메시지 남기기</span></button>`; })()}
-    <nav class="sb-nav">${NAV.map(([k, n, i]) => `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 19)}<span>${n}</span><i class="dot" data-badge="${k}" hidden></i></button>`).join('')}</nav>
-    <button type="button" class="sb-contact" id="sbContact">${ic('mail', 17)}<span>문의하기</span></button>
-    ${countdownMini()}`;
+    <div class="sb-me">
+      <button type="button" class="sb-me-av" id="sbMe" aria-label="내 프로필">${avatar(me)}</button>
+      <div class="sb-me-t"><b>${esc(me.display_name)}</b>
+        <button type="button" class="sb-mood ${m ? 'on' : ''}" id="sbMood" title="${m ? '상태 메시지 바꾸기' : '상태 메시지 남기기'}">${m ? `${ic(m.mood_icon || 'smile', 12)}<span>${esc(m.mood_text || MOODS.find(x => x[0] === m.mood_icon)?.[1] || '')}</span>` : `${ic('smile', 12)}<span>${mine ? `${esc(person(partnerOf(mine)).display_name)}님과 커플` : '상태 메시지 남기기'}</span>`}</button></div>
+    </div>
+    <nav class="sb-nav" aria-label="주요 메뉴">${['garden', 'feed', 'chat', 'mailbox', 'friends'].map(navBtn).join('')}</nav>
+    <nav class="sb-more" aria-label="더보기">${['write', 'album', 'book'].map(k => { const [, n, i] = NAV.find(x => x[0] === k); return `<button type="button" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 18)}<span>${n}</span></button>`; }).join('')}</nav>
+    ${countdownMini()}
+    <div class="sb-foot">
+      <button type="button" data-tab="settings" class="${S.tab === 'settings' ? 'on' : ''}">${ic('settings', 16)}<span>설정</span><i class="dot" data-badge="settings" hidden></i></button>
+      <button type="button" id="sbContact">${ic('mail', 16)}<span>문의하기</span></button>
+    </div>`;
   $$('[data-tab]', sb).forEach(b => b.addEventListener('click', () => { closeDrawer(); setTab(b.dataset.tab); scrollTo({ top: 0, behavior: 'instant' }); }));
-  $('.sb-me', sb).addEventListener('click', () => { closeDrawer(); openMe(); });
+  $('#sbMe', sb).addEventListener('click', () => { closeDrawer(); openMe(); });
   $('#sbMood', sb).addEventListener('click', () => { closeDrawer(); openMood(); });
   $('#sbContact', sb).addEventListener('click', openContact);
   renderBadges();
@@ -1917,10 +1933,11 @@ function renderChat() {
         ${p || g ? `
           <div class="room-head"><button class="back" id="roomBack" aria-label="목록으로">‹</button>
             ${g ? `${groupAvatar(g)}<div><b>${esc(groupName(g))}</b><small>${ic('users', 12)} ${g.members.length}명${isOwner(g) ? ` · ${ic('crown', 12, '#e0a526')} 방장` : ''}</small></div>
-            <div class="actions"><button class="mini" id="gInvite" title="친구 초대" aria-label="친구 초대">${ic('userPlus', 16, '#7b74d6')}</button><button class="mini" id="gMenu" title="단톡방 메뉴" aria-label="단톡방 메뉴" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`
+            <div class="actions"><button class="mini meet-btn" id="meetBtn" title="회의" aria-label="회의">${ic('meet', 16, '#7b74d6')}</button><button class="mini" id="gInvite" title="친구 초대" aria-label="친구 초대">${ic('userPlus', 16, '#7b74d6')}</button><button class="mini" id="gMenu" title="단톡방 메뉴" aria-label="단톡방 메뉴" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`
             : `${avatar(p)}<div><b>${esc(p.display_name)}</b>${moodChip(p.id)}<small id="roomStatus" data-seen="${esc(p.id)}">${seenHTML(p.id)}</small></div>
-            <div class="actions"><button class="mini pink wide-only" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter wide-only" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini wide-only" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini${timerOf(p.id) ? ' timer-on' : ''}" id="timerBtn" title="사라지는 메시지" aria-label="사라지는 메시지">${ic('clock', 16, timerOf(p.id) ? '#7b74d6' : '#8a8fb5')}</button><button class="mini wide-only" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini wide-only" id="blockBtn" title="${blocked ? '차단 해제' : '차단하기'}" aria-label="${blocked ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button><button class="mini dm-more" id="dmMore" title="더보기" aria-label="더보기" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`}
+            <div class="actions"><button class="mini pink wide-only" data-gift="flower" title="꽃 보내기" aria-label="꽃 보내기">${ic('flower', 16, GIFTS.flower.color)}</button><button class="mini butter wide-only" data-gift="heart" title="하트 보내기" aria-label="하트 보내기">${ic('heart', 16, GIFTS.heart.color)}</button><button class="mini wide-only" data-gift="letter" title="편지 쓰기" aria-label="편지 쓰기">${ic('mail', 16, GIFTS.letter.color)}</button><button class="mini meet-btn" id="meetBtn" title="회의" aria-label="회의" ${blocked ? 'disabled' : ''}>${ic('meet', 16, '#7b74d6')}</button><button class="mini${timerOf(p.id) ? ' timer-on' : ''}" id="timerBtn" title="사라지는 메시지" aria-label="사라지는 메시지">${ic('clock', 16, timerOf(p.id) ? '#7b74d6' : '#8a8fb5')}</button><button class="mini wide-only" id="reportBtn" title="대화 신고" aria-label="대화 신고">${ic('flag', 16, '#d6456e')}</button><button class="mini wide-only" id="blockBtn" title="${blocked ? '차단 해제' : '차단하기'}" aria-label="${blocked ? '차단 해제' : '차단하기'}">${ic('ban', 16, '#8a8fb5')}</button><button class="mini dm-more" id="dmMore" title="더보기" aria-label="더보기" aria-haspopup="true">${ic('more', 16, '#8a8fb5')}</button></div>`}
           </div>
+          <div class="meet-bar" id="meetBar" hidden></div>
           ${p ? `<div class="vanish-bar" id="vanishBar" ${timerOf(p.id) ? '' : 'hidden'}>${vanishBarHTML(p.id)}</div>` : ''}
           <div class="msgs" id="msgs"></div>
           <div class="typing-slot" id="typingSlot" aria-live="polite" hidden></div>
@@ -1946,6 +1963,8 @@ function renderChat() {
   if (!p && !g) return;
   const dest = curDest();
   $('#roomBack', el).addEventListener('click', () => { closeRoom(); renderChat(); });
+  $('#meetBtn', el).addEventListener('click', () => { if (!isActive()) { toast('지금은 회의를 열 수 없어요', 'alert'); return; } MEET.openFor(curDest()); });
+  MEET.drawBar();
   if (g) {
     $('#gInvite', el).addEventListener('click', () => inviteToGroup(g.id));
     $('#gMenu', el).addEventListener('click', () => groupMenu(g.id));
@@ -2496,6 +2515,7 @@ async function openRoom(dest) {
       : api.room(dest.to, on => setTyping(dest.to, on));
   }
   if (S.tab !== 'chat') setTab('chat'); else renderChat();
+  MEET.loadRoom(dest);
   try {
     const [rows, members] = await Promise.all([fetchMsgs(dest), dest.group ? api.groupMembers(dest.group) : null]);
     if (roomKey() !== key) return;
@@ -4812,6 +4832,9 @@ $('#bellBtn').addEventListener('click', () => S.started && openNotifs());
 /* ================= 실시간 ================= */
 async function goLive() {
   const H = {
+    meeting: p => MEET.handlers.meeting(p),
+    meetingItem: p => MEET.handlers.meetingItem(p),
+    meetingVote: p => MEET.handlers.meetingVote(p),
     letter(l) {
       if (S.letters.some(x => x.id === l.id) || pending(l) || isBlocked(l.sender_id)) return;
       if (l.ink) l.ink_v = 1;
@@ -5058,6 +5081,9 @@ document.addEventListener('visibilitychange', async () => {
     render();
   } catch { /* 다음 기회에 */ }
 });
+
+/* 회의 (meeting.js) */
+const MEET = setupMeetings({ S, $, $$, esc, toast, ask, openModal, closeModal, avatar, person, ago, errText, isOwner, groupOf, groupName, isBlocked, copyText, api: () => api });
 
 /* 처음 여는 동안 보여 주는 로딩 화면 */
 function bootMsg(t) { const m = $('#bootMsg'); if (m) m.textContent = t; }

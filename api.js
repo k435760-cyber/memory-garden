@@ -328,6 +328,10 @@ export async function createSupabaseApi() {
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_follows', filter: `followee=eq.${me.id}` }, p => h.follow?.(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_guestbook', filter: `owner=eq.${me.id}` }, p => h.guestbook?.(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mg_notifications', filter: `user_id=eq.${me.id}` }, p => h.notification?.(p.new))
+        // 회의 (RLS 로 그 회의에 들어갈 수 있는 사람에게만 온다)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_meetings' }, p => h.meeting?.(p))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_meeting_items' }, p => h.meetingItem?.(p))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_meeting_votes' }, p => h.meetingVote?.(p))
         .subscribe();
       const garden = sb.channel('mg-garden', { config: { private: true, presence: { key: me.id } } });
       garden.on('presence', { event: 'sync' }, () => h.presence?.(new Set(Object.keys(garden.presenceState()))))
@@ -347,6 +351,41 @@ export async function createSupabaseApi() {
       return {
         typing(on) { ch.send({ type: 'broadcast', event: 'typing', payload: { from: me.id, on } }); },
         close() { sb.removeChannel(ch); },
+      };
+    },
+    // 회의 ------------------------------------------------------------
+    async meetingStart(dest, title) { return ok(await sb.rpc('mg_meeting_start', { p_group: dest.group || null, p_partner: dest.to || null, p_title: title || '' })); },
+    async meetings(dest) { return ok(await sb.rpc('mg_meetings_of', { p_group: dest.group || null, p_partner: dest.to || null })) || []; },
+    async meeting(id) { return ok(await sb.from('mg_meetings').select('*').eq('id', id).maybeSingle()); },
+    async meetingItems(id) {
+      const [it, v] = await Promise.all([
+        sb.from('mg_meeting_items').select('*').eq('meeting_id', id).order('created_at'),
+        sb.from('mg_meeting_votes').select('item_id,user_id,choice').eq('meeting_id', id)]);
+      return { items: ok(it) || [], votes: ok(v) || [] };
+    },
+    async meetingEnd(id) { ok(await sb.rpc('mg_meeting_end', { p_id: id })); },
+    async meetingMinutes(id, text) { ok(await sb.rpc('mg_meeting_minutes', { p_id: id, p_text: text })); },
+    async meetingTitle(id, title) { ok(await sb.rpc('mg_meeting_title', { p_id: id, p_title: title })); },
+    async meetingItemAdd(id, kind, body, options) { return ok(await sb.rpc('mg_meeting_item_add', { p_id: id, p_kind: kind, p_body: body, p_options: options || null })); },
+    async meetingItemDone(item, done) { ok(await sb.rpc('mg_meeting_item_done', { p_item: item, p_done: !!done })); },
+    async meetingItemDel(item) { ok(await sb.rpc('mg_meeting_item_del', { p_item: item })); },
+    async meetingVote(item, choice) { ok(await sb.rpc('mg_meeting_vote', { p_item: item, p_choice: choice })); },
+    // 회의 채널: 누가 보고 있는지·통화 중인지(presence) + 통화 연결 신호(WebRTC)를 주고받는다. 권한은 회의에 들어갈 수 있는 사람만
+    meetingRoom(id, on) {
+      const ch = sb.channel('mg-m:' + id, { config: { private: true, presence: { key: me.id } } });
+      let ready = false, meta = null;
+      const push = () => { if (ready && meta) ch.track({ ...meta, at: Date.now() }).catch(() => {}); };
+      ch.on('presence', { event: 'sync' }, () => {
+        const st = ch.presenceState(), out = {};
+        for (const [k, v] of Object.entries(st)) out[k] = v[v.length - 1] || {};
+        on.peers(out);
+      })
+        .on('broadcast', { event: 'rtc' }, ({ payload }) => { if (payload?.to === me.id && payload.from !== me.id) on.signal(payload.from, payload.data); })
+        .subscribe(s => { if (s === 'SUBSCRIBED') { ready = true; push(); } on.status?.(s); });
+      return {
+        set(m) { meta = m; push(); },
+        signal(to, data) { ch.send({ type: 'broadcast', event: 'rtc', payload: { from: me.id, to, data } }); },
+        close() { ch.untrack().catch(() => {}); sb.removeChannel(ch); },
       };
     },
     // 단톡방 채널: 입력 중 · 읽음 (채널 권한은 방에 있는 사람만)
@@ -425,6 +464,10 @@ export function createDemoApi() {
   const sys = (g, body) => { const m = { id: 'gm' + id++, group_id: g, sender_id: 'me', kind: 'system', body, created_at: new Date().toISOString() }; gmsgs.push(m); setTimeout(() => h.groupMessage?.(m), 30); };
   const nameOf = u => people.find(p => p.id === u)?.display_name + '님';
   const groupHooks = {};
+  let meetings = [{ id: 'm0', group_id: 'g1', a: null, b: null, title: '연말 모임 장소 정하기', minutes: '· 날짜: 12월 28일 토요일 저녁\n· 장소 후보: 홍대 보드게임 카페, 성수 파스타집\n· 회비 1인 3만 원', host: 'u1', minutes_by: 'u1', minutes_at: t(2900), started_at: t(2950), ended_at: t(2880) }];
+  let mItems = [{ id: 'mi0', meeting_id: 'm0', kind: 'agenda', body: '모임 날짜 정하기', options: null, done: true, created_by: 'u1', created_at: t(2945) },
+    { id: 'mi1', meeting_id: 'm0', kind: 'vote', body: '장소는 어디로 할까요?', options: ['보드게임 카페', '파스타집'], done: true, created_by: 'u1', created_at: t(2940) }];
+  let mVotes = [{ item_id: 'mi1', meeting_id: 'm0', user_id: 'u1', choice: 0 }, { item_id: 'mi1', meeting_id: 'm0', user_id: 'u2', choice: 0 }, { item_id: 'mi1', meeting_id: 'm0', user_id: 'me', choice: 1 }];
   let msgs = [
     { id: 'm1', sender_id: 'u1', recipient_id: 'me', body: '편지 받았어?', created_at: t(38), read_at: null },
     { id: 'm2', sender_id: 'u1', recipient_id: 'me', body: '연말에 다 같이 모이자!', created_at: t(37), read_at: null },
@@ -892,6 +935,50 @@ export function createDemoApi() {
     async delBot(i) { bots = bots.filter(b => b.id !== i); },
     async readGroup(g) { const me = groups.find(x => x.id === g)?.members.find(x => x.user_id === 'me'); if (me) me.last_read_at = new Date().toISOString(); },
     groupRoom(g, on) { groupHooks[g] = on; return { typing() {}, read() {}, close() { delete groupHooks[g]; } }; },
+    // 회의 (미리보기: 이 브라우저 안에서만)
+    async meetingStart(dest, title) {
+      const live = meetings.find(m => !m.ended_at && (dest.group ? m.group_id === dest.group : !m.group_id && [m.a, m.b].includes(dest.to)));
+      if (live) return wait({ ...live });
+      const m = { id: 'm' + id++, group_id: dest.group || null, a: dest.group ? null : 'me', b: dest.group ? null : dest.to, title: (title || '').trim() || '회의', minutes: '', host: 'me', minutes_by: null, minutes_at: null, started_at: new Date().toISOString(), ended_at: null };
+      meetings.unshift(m); setTimeout(() => h.meeting?.({ eventType: 'INSERT', new: { ...m } }), 50);
+      return wait({ ...m }, 250);
+    },
+    async meetings(dest) { return wait(meetings.filter(m => (dest.group ? m.group_id === dest.group : !m.group_id && [m.a, m.b].includes(dest.to))).sort((x, y) => (!!x.ended_at - !!y.ended_at) || (new Date(y.started_at) - new Date(x.started_at))).map(m => ({ ...m })), 150); },
+    async meeting(i) { const m = meetings.find(x => x.id === i); return wait(m ? { ...m } : null, 80); },
+    async meetingItems(i) { return wait({ items: mItems.filter(x => x.meeting_id === i).map(x => ({ ...x })), votes: mVotes.filter(v => v.meeting_id === i).map(v => ({ ...v })) }, 150); },
+    async meetingEnd(i) { const m = meetings.find(x => x.id === i); m.ended_at = new Date().toISOString(); h.meeting?.({ eventType: 'UPDATE', new: { ...m } }); return wait(null, 150); },
+    async meetingMinutes(i, text) { const m = meetings.find(x => x.id === i); Object.assign(m, { minutes: text, minutes_by: 'me', minutes_at: new Date().toISOString() }); h.meeting?.({ eventType: 'UPDATE', new: { ...m } }); return wait(null, 150); },
+    async meetingTitle(i, title) { const m = meetings.find(x => x.id === i); m.title = title.trim().slice(0, 60) || m.title; h.meeting?.({ eventType: 'UPDATE', new: { ...m } }); return wait(null, 100); },
+    async meetingItemAdd(i, kind, body, options) {
+      const opts = kind === 'vote' ? (options || []).map(o => o.trim().slice(0, 40)).filter(Boolean) : null;
+      if (kind === 'vote' && (opts.length < 2 || opts.length > 6)) throw new Error('투표 선택지는 2~6개로 써 주세요');
+      const it = { id: 'mi' + id++, meeting_id: i, kind, body: body.trim().slice(0, 200), options: opts, done: false, created_by: 'me', created_at: new Date().toISOString() };
+      mItems.push(it); h.meetingItem?.({ eventType: 'INSERT', new: { ...it } });
+      // 데모: 투표를 만들면 서윤이 잠시 뒤 첫 번째에 투표한다
+      if (kind === 'vote') setTimeout(() => { const v = { item_id: it.id, meeting_id: i, user_id: 'u1', choice: 0 }; mVotes.push(v); h.meetingVote?.({ eventType: 'INSERT', new: { ...v } }); }, 1800);
+      return wait({ ...it }, 150);
+    },
+    async meetingItemDone(item, done) { const it = mItems.find(x => x.id === item); it.done = !!done; h.meetingItem?.({ eventType: 'UPDATE', new: { ...it } }); return wait(null, 100); },
+    async meetingItemDel(item) { mItems = mItems.filter(x => x.id !== item); mVotes = mVotes.filter(v => v.item_id !== item); h.meetingItem?.({ eventType: 'DELETE', old: { id: item } }); return wait(null, 100); },
+    async meetingVote(item, choice) {
+      const it = mItems.find(x => x.id === item); if (it.done) throw new Error('마감된 투표예요');
+      const v = mVotes.find(x => x.item_id === item && x.user_id === 'me');
+      if (v && v.choice === choice) { mVotes = mVotes.filter(x => x !== v); h.meetingVote?.({ eventType: 'DELETE', old: { item_id: item, user_id: 'me' } }); }
+      else if (v) { v.choice = choice; h.meetingVote?.({ eventType: 'UPDATE', new: { ...v } }); }
+      else { const n = { item_id: item, meeting_id: it.meeting_id, user_id: 'me', choice }; mVotes.push(n); h.meetingVote?.({ eventType: 'INSERT', new: { ...n } }); }
+      return wait(null, 100);
+    },
+    meetingRoom(i, on) {
+      // 미리보기: 서윤이 회의를 보고 있다가, 내가 통화에 들어가면 음성으로 들어온다
+      const st = { u1: { call: false } }; let meta = null, t = null;
+      const emit = () => on.peers({ ...st, ...(meta ? { me: meta } : {}) });
+      setTimeout(emit, 200);
+      return {
+        set(m) { meta = m; emit(); clearTimeout(t); if (m.call && !st.u1.call) t = setTimeout(() => { st.u1 = { call: true, cam: false, mic: true, demo: true }; emit(); }, 1500); },
+        signal() {},
+        close() { clearTimeout(t); },
+      };
+    },
     async leave() { location.href = location.pathname; },
     async live(handlers) {
       h = handlers;

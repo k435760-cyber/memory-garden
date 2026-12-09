@@ -22,7 +22,7 @@ def strip_module(src):
     src = re.sub(r"^import [^;]+;\s*$", '', src, flags=re.M)   # 모듈 import 제거
     return re.sub(r"^export ", '', src, flags=re.M)             # export 키워드 제거
 
-MODULES = ['config.js', 'icons.js', 'flowers.js', 'ink.js', 'weather.js', 'calendar.js', 'wrapped.js', 'privacy.js', 'protect.js', 'api.js', 'app.js']
+MODULES = ['config.js', 'icons.js', 'flowers.js', 'ink.js', 'weather.js', 'calendar.js', 'wrapped.js', 'privacy.js', 'protect.js', 'api.js', 'meeting.js', 'app.js']
 # 한 스코프로 합치므로 모듈 최상위 이름이 겹치면 안 된다
 seen = {}
 for n in MODULES:
