@@ -671,6 +671,7 @@ function openVersion(e) {
       <p style="margin:0;color:var(--ink-faint);font-size:14px">2026년 12월 · 회의와 간단해진 옆 메뉴</p>
     </div>
     <ul class="ver-list">
+      <li><span class="c tint-lav">${ic('lock', 16)}</span>보안 점검 마무리: 정지된 계정은 실시간 신호(입력 중 표시·통화 연결)를 보낼 수 없고, 서로 차단한 사이에는 1:1 '입력 중…' 표시도 오가지 않아요</li>
       <li><span class="c tint-sky">${ic('meet', 16)}</span>회의: 대화방 위 '회의' 버튼으로 시작. 영상·음성 통화(최대 6명), 안건 체크, 투표(2~6개 선택지), 함께 쓰는 회의록. 카메라·마이크는 참여할 때만 허락을 물어요</li>
       <li><span class="c tint-lav">${ic('menu', 16)}</span>옆 메뉴 간단히: 자주 쓰는 다섯 곳만 크게, 글쓰기·앨범·방명록은 아래 작은 칸으로, 설정·문의하기는 맨 아래로</li>
       <li><span class="c tint-sky">${ic('pen', 16)}</span>보내기 미리보기를 쓰는 칸으로 착각하지 않게: '쓸 수 없어요' 표시, 빈 미리보기 문구 바꾸기, 미리보기를 누르면 편지 내용 칸으로 이동</li>
