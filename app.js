@@ -673,6 +673,7 @@ function openVersion(e) {
     <ul class="ver-list">
       <li><span class="c tint-sky">${ic('meet', 16)}</span>회의: 대화방 위 '회의' 버튼으로 시작. 영상·음성 통화(최대 6명), 안건 체크, 투표(2~6개 선택지), 함께 쓰는 회의록. 카메라·마이크는 참여할 때만 허락을 물어요</li>
       <li><span class="c tint-lav">${ic('menu', 16)}</span>옆 메뉴 간단히: 자주 쓰는 다섯 곳만 크게, 글쓰기·앨범·방명록은 아래 작은 칸으로, 설정·문의하기는 맨 아래로</li>
+      <li><span class="c tint-sky">${ic('pen', 16)}</span>보내기 미리보기를 쓰는 칸으로 착각하지 않게: '쓸 수 없어요' 표시, 빈 미리보기 문구 바꾸기, 미리보기를 누르면 편지 내용 칸으로 이동</li>
       <li><span class="c tint-pink">${ic('sparkle', 16)}</span>버튼·선택된 메뉴의 보라→분홍 그라데이션을 더 은은하게</li>
       <li><span class="c tint-mint">${ic('check', 16)}</span>고친 문제: 좁은 화면에서 대화방 위 버튼이 넘치던 문제, 옆 메뉴를 연 채로 뜬 알림이 메뉴 뒤에 가려지던 문제</li>
     </ul>
@@ -1652,7 +1653,7 @@ function letterHTML(l, preview = false) {
     <p class="to">To. ${esc(to.display_name)}</p>
     ${big}
     ${hand ? '<div class="ink-view"><canvas class="ink-canvas"></canvas></div>' : ''}
-    ${l.body ? `<div class="body">${linkify(l.body)}</div>` : l.kind === 'letter' && preview && !hand ? '<div class="body" style="opacity:.5">여기에 마음을 적어 주세요…</div>' : ''}
+    ${l.body ? `<div class="body">${linkify(l.body)}</div>` : l.kind === 'letter' && preview && !hand ? '<div class="body pv-empty">위 칸에 쓴 글이 여기 보여요</div>' : ''}
     <p class="from">From. ${esc(from.display_name)}${dateStr ? ` · <small>${esc(dateStr)}</small>` : ''}</p>
   </div>`;
 }
@@ -1773,7 +1774,7 @@ function renderWrite() {
         <p class="err" id="wErr">${isActive() ? '' : notActiveMsg('보낼') + '.'}</p>
         <button class="btn" id="wSend" ${isActive() ? '' : 'disabled'}>${ic(w.when === 'later' ? 'clock' : 'send', 16)} ${GIFTS[w.kind].name} ${w.when === 'later' ? '예약하기' : '보내기'}</button>
       </form>
-      <div class="card preview"><div class="label">미리보기</div><div id="wPreview"></div></div>
+      <div class="card preview" id="wPrevCard"><div class="label pv-head">미리보기 <span class="pv-tag">받는 사람에게 이렇게 보여요 · 여기는 쓸 수 없어요</span></div><div id="wPreview" title="누르면 쓰는 칸으로 가요"></div></div>
     </div>`;
   const form = $('#writeForm', el);
   const ta = $('#wBody', el);
@@ -1784,6 +1785,14 @@ function renderWrite() {
     if (hand) drawInk($('#wPreview .ink-view canvas', el), w.ink);
   };
   ta?.addEventListener('input', upd);
+  // 미리보기를 눌러도 헛탕치지 않게: 실제로 쓰는 칸으로 데려간다
+  $('#wPreview', el).addEventListener('click', () => {
+    const target = ta || $('#inkPad', el); if (!target) return;
+    target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (ta) ta.focus({ preventScroll: true });
+    target.classList.remove('flash-field'); void target.offsetWidth; target.classList.add('flash-field');
+    toast(ta ? '편지는 여기에 써 주세요' : '손글씨는 여기에 써 주세요', 'pen');
+  });
   if (hand) createInkPad($('#inkPad', el), w.ink, d => { w.ink = d; upd(); }, () => ask({ title: '손글씨를 모두 지울까요?', text: '지운 글씨는 되돌릴 수 없어요.', icon: 'trash', ok: '모두 지우기', danger: true }));
   upd();
   $('#toSearch', el)?.addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.rp', el).forEach(b => { b.hidden = q && !b.dataset.name.includes(q); }); });
